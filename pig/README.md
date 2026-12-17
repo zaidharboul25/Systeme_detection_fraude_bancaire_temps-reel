@@ -1,13 +1,13 @@
-# `pig/` — Batch Cleaning with Apache Pig
+# `pig/` — Batch Silver Cleaning with Apache Pig (`-x mapreduce`)
 
-Batch cleaning and normalization scripts reading raw/bronze data (including `paysim.csv` volume demos and transaction logs) from HDFS and writing clean records to `/datalake/silver`.
+Reads Bronze Parquet natively on YARN via `org.apache.parquet.pig.ParquetLoader` (`parquet-pig-bundle-1.10.1.jar`), extracts JSON fields with `REGEX_EXTRACT`, classifies rejects (`truncated`, `missing_field`, `bad_ts`, `bad_amount`), deduplicates by `id_transaction`, enriches via replicated joins with `clients.csv` and `commercants.csv`, flags per-minute client bursts (`tx_in_minute > BURST_THRESHOLD`), and writes Hive-partitioned Silver directories (`/datalake/silver/transactions/day=YYYY-MM-DD`) plus `/datalake/silver/rejects`.
 
 ## Commands
 
 ```bash
-# Run Pig cleaning job on HDFS
-docker exec -it pig-client pig -x mapreduce /workspace/pig/clean_transactions.pig
+# Tiny YARN MapReduce proof (Step 3.1)
+docker exec fraud-pig pig -x mapreduce /workspace/pig/smoke_yarn.pig
 
-# Run Pig volume demo on PaySim dataset
-docker exec -it pig-client pig -x mapreduce /workspace/pig/paysim_clean.pig
+# Run full Silver cleaning + exact reconciliation check (input = valid + rejects + duplicates)
+bash pig/run_pig_silver.sh 2
 ```
