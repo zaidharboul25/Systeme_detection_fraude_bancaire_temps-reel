@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """
-Real-time Kafka transaction replayer for Step 2+.
-- Supports --source clean | sale | both (streamed line-by-line, low RAM).
-- Strips `is_fraud` from every Kafka message payload; uses `id_client` as Kafka key.
-- Preserves malformed/duplicate/invalid lines in `sale` mode as-is so Bronze captures
-  raw bytes and Silver/Streaming quarantine tests real data corruption.
-- Supports --fraud-burst N (seeded) to inject a fixed, reproducible list of fraud IDs
-  saved to data/eval/injected_fraud_ids.csv with Kafka record timestamp t0 (ms).
-- Saves all emitted ground-truth labels + Kafka (partition, offset, t0_ms) to
-  data/eval/replay_labels.csv.
+Real-time Kafka transaction replayer (Step 2 + Step 3 pre-check fixes).
+- Supports --source clean | sale | both (low-RAM streaming).
+- Unbiased --limit sampling: when 0 < --limit < total_rows, selects a seeded uniform
+  sample of line indices across the full file(s) (preserving chronological/file order)
+  instead of taking a biased head slice. When --limit 0, streams 100% of rows.
+- Collision-free --fraud-burst: mints deterministic synthetic IDs
+  `burst-<seed>-<idx:04d>-<orig_suffix>` that can NEVER collide with original UUIDs in
+  clean or sale, and logs both `id_transaction` and `original_id_transaction` + Kafka t0
+  to data/eval/injected_fraud_ids.csv.
+- Strips `is_fraud` from every Kafka payload; preserves malformed/invalid `sale` lines raw.
 """
 
 from __future__ import annotations
@@ -33,21 +34,30 @@ CLEAN_CSV_PATH = RAW_DIR / "transactions_50000.csv"
 SALE_JSONL_PATH = RAW_DIR / "transactions_sale.jsonl"
 SALE_LABELS_PATH = RAW_DIR / "labels_sale.csv"
 
-STREAM_FIELDS = [
-    "id_transaction",
-    "ts",
-    "id_client",
-    "id_commercant",
-    "categorie",
-    "montant",
-    "canal",
-    "ville",
-    "pays",
-    "type_carte",
-]
-
 CLIENT_ID_REGEX = re.compile(r'"id_client"\s*:\s*"([^"]+)"')
 TX_ID_REGEX = re.compile(r'"id_transaction"\s*:\s*"([^"]+)"')
+
+
+def count_data_rows_csv(path: Path) -> int:
+    with path.open("r", encoding="utf-8") as fh:
+        # Subtract 1 for header line
+        return max(0, sum(1 for _ in fh) - 1)
+
+
+def count_lines_jsonl(path: Path) -> int:
+    with path.open("r", encoding="utf-8", errors="replace") as fh:
+        return sum(1 for _ in fh)
+
+
+def build_uniform_index_set(total_rows: int, limit: int, seed: int) -> set[int] | None:
+    """
+    Returns None if all rows should be streamed (limit <= 0 or limit >= total_rows),
+    otherwise returns a seeded uniformly sampled set of 0-based row indices.
+    """
+    if limit <= 0 or limit >= total_rows:
+        return None
+    rng = random.Random(seed)
+    return set(rng.sample(range(total_rows), k=limit))
 
 
 def load_sale_labels(labels_path: Path) -> dict[str, int]:
@@ -67,6 +77,10 @@ def load_sale_labels(labels_path: Path) -> dict[str, int]:
 def select_seeded_fraud_burst(
     clean_csv_path: Path, count: int, seed: int
 ) -> list[dict[str, Any]]:
+    """
+    Selects `count` deterministic fraud rows and assigns collision-free IDs:
+    `burst-<seed>-<idx:04d>-<last12chars>` so they never collide with clean/sale UUIDs.
+    """
     if count <= 0:
         return []
     fraud_candidates: list[dict[str, Any]] = []
@@ -78,7 +92,15 @@ def select_seeded_fraud_burst(
 
     rng = random.Random(seed)
     chosen = rng.sample(fraud_candidates, k=min(count, len(fraud_candidates)))
-    return chosen
+    minted: list[dict[str, Any]] = []
+    for idx, row in enumerate(chosen, start=1):
+        orig_id = str(row["id_transaction"]).strip()
+        suffix = orig_id.replace("-", "")[-12:]
+        new_row = dict(row)
+        new_row["original_id_transaction"] = orig_id
+        new_row["id_transaction"] = f"burst-{seed}-{idx:04d}-{suffix}"
+        minted.append(new_row)
+    return minted
 
 
 def row_to_clean_payload(row: dict[str, Any]) -> str:
@@ -99,15 +121,14 @@ def row_to_clean_payload(row: dict[str, Any]) -> str:
 
 
 def iter_clean_records(
-    clean_csv_path: Path, excluded_ids: set[str]
+    clean_csv_path: Path, selected_indices: set[int] | None
 ) -> Iterator[tuple[str, str, str, int, str]]:
-    """Yields (kafka_key, raw_json_str, id_transaction, is_fraud, source_tag)."""
     with clean_csv_path.open("r", encoding="utf-8") as fh:
         reader = csv.DictReader(fh)
-        for row in reader:
-            tx_id = str(row["id_transaction"]).strip()
-            if tx_id in excluded_ids:
+        for idx, row in enumerate(reader):
+            if selected_indices is not None and idx not in selected_indices:
                 continue
+            tx_id = str(row["id_transaction"]).strip()
             client_id = str(row["id_client"]).strip()
             label = int(str(row["is_fraud"]).strip())
             raw_json = row_to_clean_payload(row)
@@ -115,14 +136,15 @@ def iter_clean_records(
 
 
 def iter_sale_records(
-    sale_jsonl_path: Path, sale_labels: dict[str, int]
+    sale_jsonl_path: Path,
+    sale_labels: dict[str, int],
+    selected_indices: set[int] | None,
 ) -> Iterator[tuple[str, str, str, int, str]]:
-    """
-    Streams transactions_sale.jsonl line-by-line without altering corrupt/invalid lines.
-    Strips `is_fraud` defensively if it ever appears in a parseable JSON object.
-    """
     with sale_jsonl_path.open("r", encoding="utf-8", errors="replace") as fh:
-        for line_no, line in enumerate(fh, start=1):
+        for idx, line in enumerate(fh):
+            if selected_indices is not None and idx not in selected_indices:
+                continue
+            line_no = idx + 1
             raw_str = line.rstrip("\r\n")
             try:
                 obj = json.loads(raw_str)
@@ -130,15 +152,19 @@ def iter_sale_records(
                     if "is_fraud" in obj:
                         obj.pop("is_fraud", None)
                         raw_str = json.dumps(obj, ensure_ascii=False)
-                    client_id = str(obj.get("id_client") or "UNKNOWN_CLIENT").strip() or "UNKNOWN_CLIENT"
-                    tx_id = str(obj.get("id_transaction") or f"sale_missing_id_line_{line_no}").strip()
+                    client_id = (
+                        str(obj.get("id_client") or "UNKNOWN_CLIENT").strip()
+                        or "UNKNOWN_CLIENT"
+                    )
+                    tx_id = str(
+                        obj.get("id_transaction") or f"sale_missing_id_line_{line_no}"
+                    ).strip()
                     label = sale_labels.get(tx_id, -1)
                     yield (client_id, raw_str, tx_id, label, "sale")
                     continue
             except json.JSONDecodeError:
                 pass
 
-            # Malformed / truncated JSON line: extract best-effort client/tx id via regex, keep raw bytes intact
             c_match = CLIENT_ID_REGEX.search(raw_str)
             t_match = TX_ID_REGEX.search(raw_str)
             client_id = c_match.group(1) if c_match else "CORRUPT_CLIENT"
@@ -148,23 +174,49 @@ def iter_sale_records(
 
 
 def iter_combined_stream(
-    source: str, excluded_clean_ids: set[str], sale_labels: dict[str, int]
+    source: str,
+    limit: int,
+    seed: int,
+    sale_labels: dict[str, int],
 ) -> Iterator[tuple[str, str, str, int, str]]:
     if source == "clean":
-        yield from iter_clean_records(CLEAN_CSV_PATH, excluded_clean_ids)
+        total_clean = count_data_rows_csv(CLEAN_CSV_PATH)
+        clean_idx = build_uniform_index_set(total_clean, limit, seed)
+        yield from iter_clean_records(CLEAN_CSV_PATH, clean_idx)
     elif source == "sale":
-        yield from iter_sale_records(SALE_JSONL_PATH, sale_labels)
+        total_sale = count_lines_jsonl(SALE_JSONL_PATH)
+        sale_idx = build_uniform_index_set(total_sale, limit, seed + 1)
+        yield from iter_sale_records(SALE_JSONL_PATH, sale_labels, sale_idx)
     elif source == "both":
-        clean_it = iter_clean_records(CLEAN_CSV_PATH, excluded_clean_ids)
-        sale_it = iter_sale_records(SALE_JSONL_PATH, sale_labels)
+        total_clean = count_data_rows_csv(CLEAN_CSV_PATH)
+        total_sale = count_lines_jsonl(SALE_JSONL_PATH)
+        total_all = total_clean + total_sale
+        if limit <= 0 or limit >= total_all:
+            clean_idx = None
+            sale_idx = None
+        else:
+            # Uniformly sample `limit` positions across the combined 60k population
+            # (preserving the natural 50k:10k ratio OR 50/50? Proportional uniform sample
+            # across the combined pool, or proportional split so every row in clean+sale
+            # has equal selection probability limit / total_all).
+            rng = random.Random(seed)
+            combined_sample = rng.sample(range(total_all), k=limit)
+            clean_idx = {i for i in combined_sample if i < total_clean}
+            sale_idx = {i - total_clean for i in combined_sample if i >= total_clean}
+
+        clean_it = iter_clean_records(CLEAN_CSV_PATH, clean_idx)
+        sale_it = iter_sale_records(SALE_JSONL_PATH, sale_labels, sale_idx)
         clean_open = True
         sale_open = True
         while clean_open or sale_open:
-            if clean_open:
-                try:
-                    yield next(clean_it)
-                except StopIteration:
-                    clean_open = False
+            # Interleave 5 clean : 1 sale so both streams progress evenly from start to end
+            for _ in range(5):
+                if clean_open:
+                    try:
+                        yield next(clean_it)
+                    except StopIteration:
+                        clean_open = False
+                        break
             if sale_open:
                 try:
                     yield next(sale_it)
@@ -199,20 +251,20 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--limit",
         type=int,
-        default=1000,
-        help="Max base messages to send from --source (0 = entire file(s)).",
+        default=0,
+        help="Uniformly sample N base messages (0 = full dataset, no limit).",
     )
     parser.add_argument(
         "--fraud-burst",
         type=int,
         default=0,
-        help="Inject N deterministic seeded fraud rows and save them to data/eval/injected_fraud_ids.csv.",
+        help="Inject N deterministic collision-free fraud rows -> data/eval/injected_fraud_ids.csv.",
     )
     parser.add_argument(
         "--seed",
         type=int,
         default=2026,
-        help="Random seed for reproducible --fraud-burst selection.",
+        help="Random seed for uniform sampling and reproducible --fraud-burst IDs.",
     )
     parser.add_argument(
         "--append-eval",
@@ -227,16 +279,18 @@ def main() -> None:
     EVAL_DIR.mkdir(parents=True, exist_ok=True)
 
     burst_rows = select_seeded_fraud_burst(CLEAN_CSV_PATH, args.fraud_burst, args.seed)
-    burst_ids = {str(r["id_transaction"]).strip() for r in burst_rows}
+    sale_labels = (
+        load_sale_labels(SALE_LABELS_PATH) if args.source in ("sale", "both") else {}
+    )
 
-    sale_labels = load_sale_labels(SALE_LABELS_PATH) if args.source in ("sale", "both") else {}
-
+    # High-throughput async producer (callbacks collect exact partition/offset/t0_ms)
     producer = KafkaProducer(
         bootstrap_servers=[args.bootstrap],
         key_serializer=lambda k: k.encode("utf-8"),
         value_serializer=lambda v: v.encode("utf-8"),
-        acks="all",
-        linger_ms=5,
+        acks=1,
+        linger_ms=10,
+        batch_size=65536,
     )
 
     labels_out_path = EVAL_DIR / "replay_labels.csv"
@@ -244,9 +298,17 @@ def main() -> None:
     labels_mode = "a" if (args.append_eval and labels_out_path.exists()) else "w"
 
     sent_total = 0
-    sent_base = 0
     sent_by_source = {"clean": 0, "sale": 0, "fraud_burst": 0}
+    pending_futures: list[tuple[Any, list[Any]]] = []
     start_perf = time.perf_counter()
+
+    def flush_pending(writer: Any, force_all: bool = False) -> None:
+        if not force_all and len(pending_futures) < 2000:
+            return
+        for fut, prefix_cols in pending_futures:
+            meta = fut.get(timeout=30)
+            writer.writerow([*prefix_cols, meta.partition, meta.offset, meta.timestamp])
+        pending_futures.clear()
 
     def throttle(msg_index: int) -> None:
         if args.rate > 0:
@@ -269,39 +331,37 @@ def main() -> None:
                 ]
             )
 
-        stream_iter = iter_combined_stream(args.source, burst_ids, sale_labels)
-        for client_key, raw_payload, tx_id, is_fraud, src_tag in stream_iter:
-            if args.limit > 0 and sent_base >= args.limit:
-                break
-
-            meta = producer.send(args.topic, key=client_key, value=raw_payload).get(timeout=15)
-            sent_base += 1
+        for client_key, raw_payload, tx_id, is_fraud, src_tag in iter_combined_stream(
+            args.source, args.limit, args.seed, sale_labels
+        ):
+            fut = producer.send(args.topic, key=client_key, value=raw_payload)
+            pending_futures.append((fut, [tx_id, is_fraud, src_tag]))
             sent_total += 1
             sent_by_source[src_tag] += 1
 
-            label_writer.writerow(
-                [tx_id, is_fraud, src_tag, meta.partition, meta.offset, meta.timestamp]
-            )
+            flush_pending(label_writer, force_all=False)
             throttle(sent_total)
 
-            if sent_total % 500 == 0:
+            if sent_total % 10000 == 0:
                 elapsed = max(1e-6, time.perf_counter() - start_perf)
                 print(
                     f"[replay] sent={sent_total:,} (clean={sent_by_source['clean']:,}, "
                     f"sale={sent_by_source['sale']:,}) eff_rate={sent_total / elapsed:.1f} msg/s"
                 )
 
-        # Inject deterministic fraud burst and record t0 = meta.timestamp (Kafka CREATE_TIME ms)
+        flush_pending(label_writer, force_all=True)
+
         if burst_rows:
             print(
-                f"[replay] Injecting --fraud-burst={len(burst_rows)} seeded fraud rows "
-                f"(seed={args.seed}) -> {injected_out_path}"
+                f"[replay] Injecting --fraud-burst={len(burst_rows)} collision-free seeded "
+                f"fraud rows (seed={args.seed}) -> {injected_out_path}"
             )
             with injected_out_path.open("w", newline="", encoding="utf-8") as bfh:
                 burst_writer = csv.writer(bfh)
                 burst_writer.writerow(
                     [
                         "id_transaction",
+                        "original_id_transaction",
                         "id_client",
                         "id_commercant",
                         "categorie",
@@ -318,11 +378,12 @@ def main() -> None:
                 )
                 for row in burst_rows:
                     tx_id = str(row["id_transaction"]).strip()
+                    orig_id = str(row["original_id_transaction"]).strip()
                     client_key = str(row["id_client"]).strip()
                     raw_payload = row_to_clean_payload(row)
-                    meta = producer.send(args.topic, key=client_key, value=raw_payload).get(
-                        timeout=15
-                    )
+                    meta = producer.send(
+                        args.topic, key=client_key, value=raw_payload
+                    ).get(timeout=15)
                     sent_total += 1
                     sent_by_source["fraud_burst"] += 1
 
@@ -332,6 +393,7 @@ def main() -> None:
                     burst_writer.writerow(
                         [
                             tx_id,
+                            orig_id,
                             client_key,
                             str(row["id_commercant"]).strip(),
                             str(row["categorie"]).strip(),
