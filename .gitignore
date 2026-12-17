@@ -11,7 +11,8 @@ data/archive/
 data/eval/
 data/eval_labels*.csv
 
-# Checkpoints, Spark warehouse, and logs
+# Checkpoints, Spark warehouse, Maven build output, and logs
+mapreduce/target/
 checkpoints/
 logs/
 *.log
