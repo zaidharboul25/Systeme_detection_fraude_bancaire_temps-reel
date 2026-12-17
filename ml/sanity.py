@@ -1,0 +1,190 @@
+"""Run feature leakage, shuffled-label, baseline, and forest diagnostics."""
+
+from __future__ import annotations
+
+import random
+
+from pyspark.ml import Pipeline
+from pyspark.ml.classification import LogisticRegression, RandomForestClassificationModel, RandomForestClassifier
+from pyspark.ml.evaluation import BinaryClassificationEvaluator
+from pyspark.ml.feature import Imputer, OneHotEncoder, StandardScaler, StringIndexer, VectorAssembler
+from pyspark.mllib.evaluation import BinaryClassificationMetrics
+from pyspark.sql import SparkSession, functions as F, types as T
+
+from train import (
+    CATEGORICAL_FEATURES,
+    MODEL_TMP,
+    NUMERIC_FEATURES,
+    chronological_ranges,
+    load_joined,
+    select_range,
+)
+
+
+RANDOM_SEED = 20261217
+SPECIAL_FLAGS = ["hour_lt_5", "foreign_country", "burst_flag"]
+
+
+def add_class_weights(train):
+    counts = {int(row["label"]): int(row["count"]) for row in train.groupBy("label").count().collect()}
+    total = sum(counts.values())
+    class_weights = {label: total / (2.0 * count) for label, count in counts.items()}
+    return train.withColumn(
+        "classWeight", F.when(F.col("label") == 1.0, class_weights[1]).otherwise(class_weights[0])
+    )
+
+
+def make_single_feature_pipeline(feature, numeric, baseline=False):
+    if numeric:
+        imputed = f"{feature}__imputed"
+        imputer = Imputer(strategy="median", inputCols=[feature], outputCols=[imputed])
+        assembler_inputs = [imputed]
+        stages = [imputer]
+    else:
+        indexed = f"{feature}__index"
+        encoded = f"{feature}__onehot"
+        indexer = StringIndexer(inputCol=feature, outputCol=indexed, handleInvalid="keep")
+        encoder = OneHotEncoder(
+            inputCols=[indexed], outputCols=[encoded], handleInvalid="keep", dropLast=False
+        )
+        assembler_inputs = [encoded]
+        stages = [indexer, encoder]
+    assembler = VectorAssembler(inputCols=assembler_inputs, outputCol="singleFeatureVector", handleInvalid="keep")
+    scaler = StandardScaler(inputCol="singleFeatureVector", outputCol="features", withMean=False, withStd=True)
+    lr = LogisticRegression(
+        labelCol="label", featuresCol="features", weightCol="classWeight", maxIter=80, regParam=0.01
+    )
+    return Pipeline(stages=[*stages, assembler, scaler, lr])
+
+
+def binary_auc_pr(frame, score_col):
+    pairs = frame.select(score_col, "label").rdd.map(lambda row: (float(row[0]), float(row[1])))
+    return float(BinaryClassificationMetrics(pairs).areaUnderPR)
+
+
+def main() -> int:
+    spark = SparkSession.builder.appName("fraud-model-v1-sanity").getOrCreate()
+    spark.sparkContext.setLogLevel("WARN")
+    joined = load_joined(spark)
+    ranges = chronological_ranges(joined)
+    train = select_range(joined, ranges["train"]).cache()
+    validation = select_range(joined, ranges["validation"]).cache()
+    train = add_class_weights(train).cache()
+    event_minute = F.date_trunc("minute", F.col("event_ts"))
+    burst_counts = (
+        joined.withColumn("_minute", event_minute)
+        .groupBy("id_client", "_minute")
+        .count()
+        .withColumnRenamed("count", "tx_in_minute")
+    )
+    joined = (
+        joined.withColumn("hour_lt_5", (F.col("hour_of_day") < 5).cast("double"))
+        .withColumn("foreign_country", (F.col("pays") != "MA").cast("double"))
+        .withColumn("_minute", event_minute)
+        .join(burst_counts, ["id_client", "_minute"], "left")
+        .withColumn("burst_flag", (F.col("tx_in_minute") > 2).cast("double"))
+    )
+    validation = (
+        validation.withColumn("hour_lt_5", (F.col("hour_of_day") < 5).cast("double"))
+        .withColumn("foreign_country", (F.col("pays") != "MA").cast("double"))
+        .withColumn("_minute", event_minute)
+        .join(burst_counts, ["id_client", "_minute"], "left")
+        .withColumn("burst_flag", (F.col("tx_in_minute") > 2).cast("double"))
+    )
+    evaluator = BinaryClassificationEvaluator(labelCol="label", metricName="areaUnderPR")
+
+    single_feature_scores = {}
+    for feature in NUMERIC_FEATURES:
+        model = make_single_feature_pipeline(feature, numeric=True).fit(train)
+        score = evaluator.evaluate(model.transform(validation))
+        single_feature_scores[feature] = score
+        print(f"Single-feature validation AUC-PR: {feature}={score:.6f}")
+    for feature in CATEGORICAL_FEATURES:
+        model = make_single_feature_pipeline(feature, numeric=False).fit(train)
+        score = evaluator.evaluate(model.transform(validation))
+        single_feature_scores[feature] = score
+        print(f"Single-feature validation AUC-PR: {feature}={score:.6f}")
+    for feature in SPECIAL_FLAGS:
+        score = binary_auc_pr(validation, feature)
+        single_feature_scores[feature] = score
+        print(f"Single-feature validation AUC-PR: {feature}={score:.6f}")
+
+    too_high = {feature: score for feature, score in single_feature_scores.items() if score > 0.90}
+    print("Single-feature AUC-PR > 0.90:", too_high if too_high else "none")
+
+    model = PipelineModel.load(MODEL_TMP)
+    forest = next((stage for stage in model.stages if isinstance(stage, RandomForestClassificationModel)), None)
+    if forest is None:
+        raise RuntimeError("The validation-selected model is not a RandomForest model")
+    encoder = next(stage for stage in model.stages if stage.__class__.__name__ == "OneHotEncoderModel")
+    sizes = [int(size) for size in encoder.categorySizes]
+    importances = forest.featureImportances.toArray()
+    mapping = list(NUMERIC_FEATURES)
+    for feature, size in zip(CATEGORICAL_FEATURES, sizes):
+        mapping.extend([feature] * size)
+    if len(mapping) != len(importances):
+        mapping = list(NUMERIC_FEATURES)
+        for feature, size in zip(CATEGORICAL_FEATURES, sizes):
+            mapping.extend([feature] * (size + 1))
+    if len(mapping) != len(importances):
+        raise RuntimeError(
+            f"Cannot map forest importance vector of length {len(importances)} "
+            f"to numeric features and encoder category sizes {sizes}"
+        )
+    by_feature = {}
+    for feature, importance in zip(mapping, importances):
+        by_feature[feature] = by_feature.get(feature, 0.0) + float(importance)
+    print("Forest feature importances (summed by source input):")
+    for feature, importance in sorted(by_feature.items(), key=lambda item: (-item[1], item[0])):
+        print(f"  {feature}: {importance:.6f}")
+
+    full_validation_auc = evaluator.evaluate(model.transform(validation))
+    amount_model = make_single_feature_pipeline("montant", numeric=True).fit(train)
+    amount_auc = evaluator.evaluate(amount_model.transform(validation))
+    print(f"Amount-only baseline validation AUC-PR: {amount_auc:.6f}")
+    print(f"Selected full model validation AUC-PR: {full_validation_auc:.6f}")
+
+    id_labels = [(row.id_transaction, float(row.label)) for row in train.select("id_transaction", "label").collect()]
+    shuffled = [label for _, label in id_labels]
+    random.Random(RANDOM_SEED).shuffle(shuffled)
+    shuffled_labels = spark.createDataFrame(
+        [(tx_id, label) for (tx_id, _), label in zip(id_labels, shuffled)],
+        schema=T.StructType(
+            [T.StructField("id_transaction", T.StringType()), T.StructField("label", T.DoubleType())]
+        ),
+    )
+    shuffled_train = add_class_weights(
+        train.drop("label", "classWeight").join(shuffled_labels, "id_transaction", "inner")
+    )
+    # Refit only a fresh pipeline with the selected forest parameters after shuffling training labels.
+    shuffled_classifier = RandomForestClassifier(
+        labelCol="label",
+        featuresCol="features",
+        weightCol="classWeight",
+        numTrees=forest.getNumTrees,
+        maxDepth=forest.getOrDefault(forest.getParam("maxDepth")),
+        maxBins=forest.getOrDefault(forest.getParam("maxBins")),
+        seed=RANDOM_SEED,
+    )
+    from train import make_pipeline
+
+    shuffled_fit = make_pipeline(shuffled_classifier).fit(shuffled_train)
+    shuffled_auc = evaluator.evaluate(shuffled_fit.transform(validation))
+    validation_rate = float(validation.agg(F.avg("label")).first()[0])
+    ratio = shuffled_auc / validation_rate if validation_rate else float("inf")
+    print(
+        f"Shuffled-label control: AUC-PR={shuffled_auc:.6f}, "
+        f"validation fraud rate={validation_rate:.6f}, ratio={ratio:.3f}x"
+    )
+
+    failed = bool(too_high) or not (0.5 <= ratio <= 2.0)
+    print("Sanity gate:", "STOP" if failed else "passed")
+    spark.stop()
+    return 2 if failed else 0
+
+
+from pyspark.ml import PipelineModel
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
