@@ -1,0 +1,108 @@
+{
+  "model_version": "v1",
+  "model_family": "RandomForest",
+  "model_parameters": {
+    "numTrees": 60,
+    "maxDepth": 8,
+    "maxBins": 64,
+    "seed": 20261217
+  },
+  "pipeline_hdfs_path": "/models/v1",
+  "threshold": 0.3635116735235565,
+  "threshold_selection": {
+    "method": "minimize C_fn*FN + C_fp*FP subject to validation recall >= 0.80",
+    "C_fn": 500.0,
+    "C_fp": 10.0,
+    "validation_recall": 0.943089430894309,
+    "validation_precision": 0.15104166666666666,
+    "validation_cost": 10020.0
+  },
+  "features": [
+    "montant",
+    "log_montant",
+    "hour_of_day",
+    "day_of_week",
+    "is_night_tx",
+    "is_foreign_country",
+    "is_away_from_home_city",
+    "is_merchant_cat_mismatch",
+    "age_client",
+    "account_tenure_days",
+    "prior_tx_count",
+    "prior_avg_amount",
+    "avg_amount_prev_5",
+    "max_amount_prev_5",
+    "amount_to_prev5_ratio",
+    "time_since_prev_tx_sec",
+    "is_city_changed_vs_prev",
+    "tx_count_prev_1h",
+    "tx_count_prev_24h",
+    "distinct_cities_prev_24h",
+    "categorie",
+    "canal",
+    "pays",
+    "type_carte",
+    "segment_client",
+    "ville"
+  ],
+  "preprocessing": {
+    "numeric_imputer": "Imputer(strategy=median), fitted on train only",
+    "categorical_indexer": "StringIndexer(handleInvalid=keep)",
+    "one_hot_encoder": "OneHotEncoder(handleInvalid=keep, dropLast=false)",
+    "assembler": "VectorAssembler(handleInvalid=keep)",
+    "scaler": "StandardScaler(withMean=false, withStd=true)"
+  },
+  "temporal_split": {
+    "train": {
+      "start": "2026-01-01",
+      "end": "2026-05-07",
+      "days": 127,
+      "rows": 34942,
+      "frauds": 516
+    },
+    "validation": {
+      "start": "2026-05-08",
+      "end": "2026-06-03",
+      "days": 27,
+      "rows": 7506,
+      "frauds": 123
+    },
+    "test": {
+      "start": "2026-06-04",
+      "end": "2026-06-30",
+      "days": 27,
+      "rows": 7552,
+      "frauds": 111
+    }
+  },
+  "test_metrics": {
+    "threshold": 0.3635116735235565,
+    "auc_pr": {
+      "estimate": 0.680929,
+      "bootstrap_95_ci": [0.6011002041531249, 0.7598307029881158]
+    },
+    "recall": {
+      "estimate": 0.918918918918919,
+      "bootstrap_95_ci": [0.8640776699029126, 0.9680851063829787]
+    },
+    "precision": {
+      "estimate": 0.13385826771653545,
+      "bootstrap_95_ci": [0.10956516556865466, 0.15947559764488897]
+    },
+    "f1": 0.2336769759450172,
+    "confusion_matrix": {
+      "tn": 6781,
+      "fp": 660,
+      "fn": 9,
+      "tp": 102
+    },
+    "business_cost": 11100.0,
+    "bootstrap_resamples": 1000,
+    "bootstrap_seed": 20261217
+  },
+  "training_code_git_hash": "0ba27ea54858e6d58ded5e038d684183bf021aa6",
+  "runtime": {
+    "spark": "3.5.3",
+    "master": "local[2]"
+  }
+}
