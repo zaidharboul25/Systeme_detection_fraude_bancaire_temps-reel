@@ -36,7 +36,14 @@ NUMERIC_FEATURES = [
 CATEGORICAL_FEATURES = ["categorie", "canal", "pays", "type_carte", "segment_client", "ville"]
 FEATURES = NUMERIC_FEATURES + CATEGORICAL_FEATURES
 MODEL_TMP = "hdfs://namenode:9000/tmp/fraud_v1_candidate"
-VALIDATION_TMP = "hdfs://namenode:9000/tmp/fraud_v1_validation_scores"
+MODEL_PATHS = {
+    "LogisticRegression": "hdfs://namenode:9000/tmp/fraud_v1_logistic_candidate",
+    "RandomForest": "hdfs://namenode:9000/tmp/fraud_v1_random_forest_candidate",
+}
+VALIDATION_PATHS = {
+    "LogisticRegression": "hdfs://namenode:9000/tmp/fraud_v1_logistic_validation_scores",
+    "RandomForest": "hdfs://namenode:9000/tmp/fraud_v1_random_forest_validation_scores",
+}
 
 
 def load_joined(spark: SparkSession):
@@ -177,13 +184,17 @@ def main() -> int:
         )
 
     best = None
+    best_by_family = {}
     for name, params, classifier in candidates:
         pipeline_model = make_pipeline(classifier).fit(train)
         scored = pipeline_model.transform(validation)
         auc_pr = evaluator.evaluate(scored)
         print(f"Validation candidate: model={name}, params={params}, AUC-PR={auc_pr:.6f}")
+        candidate = {"name": name, "params": params, "auc_pr": auc_pr, "model": pipeline_model}
         if best is None or auc_pr > best["auc_pr"]:
-            best = {"name": name, "params": params, "auc_pr": auc_pr, "model": pipeline_model}
+            best = candidate
+        if name not in best_by_family or auc_pr > best_by_family[name]["auc_pr"]:
+            best_by_family[name] = candidate
         del pipeline_model, scored
 
     if best is None:
@@ -191,19 +202,25 @@ def main() -> int:
     print(f"Selected by validation AUC-PR: {best['name']} {best['params']} AUC-PR={best['auc_pr']:.6f}")
     best_model = best["model"]
     best_model.write().overwrite().save(MODEL_TMP)
-    val_scores = best_model.transform(validation).select(
-        "id_transaction",
-        "event_ts",
-        "label",
-        "id_client",
-        "montant",
-        "canal",
-        "pays",
-        positive_probability("probability").alias("fraud_probability"),
-    )
-    val_scores.write.mode("overwrite").parquet(VALIDATION_TMP)
     print(f"Candidate pipeline saved to {MODEL_TMP}")
-    print(f"Validation scores saved to {VALIDATION_TMP}")
+    for family, candidate in best_by_family.items():
+        model_path = MODEL_PATHS[family]
+        candidate["model"].write().overwrite().save(model_path)
+        val_scores = candidate["model"].transform(validation).select(
+            "id_transaction",
+            "event_ts",
+            "label",
+            "id_client",
+            "montant",
+            "canal",
+            "pays",
+            "hour_of_day",
+            positive_probability("probability").alias("fraud_probability"),
+        )
+        validation_path = VALIDATION_PATHS[family]
+        val_scores.write.mode("overwrite").parquet(validation_path)
+        print(f"Best {family} pipeline saved to {model_path}")
+        print(f"{family} validation scores saved to {validation_path}")
     spark.stop()
     return 0
 
