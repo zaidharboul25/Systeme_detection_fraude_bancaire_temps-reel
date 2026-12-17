@@ -4,15 +4,17 @@ __pycache__/
 .venv/
 venv/
 
-# Raw and generated data (keep README.md inside data/raw/)
-data/raw/*.csv
-data/raw/*.jsonl
-data/raw/*.txt
+# Raw and generated evaluation data (keep data/raw/README.md)
+data/raw/*
+!data/raw/README.md
 data/archive/
+data/eval/
 data/eval_labels*.csv
 
-# Spark / Java / Local logs
+# Checkpoints, Spark warehouse, and logs
+checkpoints/
+logs/
+*.log
 metastore_db/
 derby.log
 spark-warehouse/
-*.log

@@ -55,13 +55,13 @@ bash infra/start.sh core stream
 bash infra/init_storage.sh
 
 # 3. Run end-to-end smoke tests (Host -> Kafka EXTERNAL -> Spark via INTERNAL -> HDFS Parquet + HBase Thrift)
-python generator/_smoke_host_producer.py kafka
-docker exec fraud-spark spark-submit --master local[2] /workspace/streaming/_smoke_kafka_hdfs_hbase.py
-python generator/_smoke_host_producer.py hbase
+python docs/smoke_tests/_smoke_host_producer.py kafka
+docker exec fraud-spark spark-submit --master local[2] /workspace/docs/smoke_tests/_smoke_kafka_hdfs_hbase.py
+python docs/smoke_tests/_smoke_host_producer.py hbase
 
 # 4. Start batch profile and run Hive-on-HBase external table smoke test
 bash infra/start.sh batch
-docker exec fraud-hive /opt/hive/bin/beeline -u "jdbc:hive2://localhost:10000" -f /workspace/hive/_smoke_hive_hbase.hql
+docker exec fraud-hive /opt/hive/bin/beeline -u "jdbc:hive2://localhost:10000" -f /workspace/docs/smoke_tests/_smoke_hive_hbase.hql
 
 # 5. Stop batch when returning to low-RAM streaming work
 bash infra/stop.sh batch
