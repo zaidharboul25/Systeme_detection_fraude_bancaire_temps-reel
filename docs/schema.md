@@ -125,7 +125,7 @@ All HDFS paths reside under `hdfs://namenode:9000`:
 | Layer / Role | HDFS Path | Format & Partitioning | Producer -> Consumer |
 |---|---|---|---|
 | Raw Reference & Batch Uploads | `/datalake/raw/clients/clients.csv`<br>`/datalake/raw/commercants/commercants.csv`<br>`/datalake/raw/transactions/transactions_50000.csv`<br>`/datalake/raw/sale/transactions_sale.jsonl`<br>`/datalake/raw/paysim/paysim.csv` | CSV / JSONL (immutable raw landing) | `upload_raw_to_hdfs.sh` -> Pig, MapReduce, Spark ML |
-| **Bronze** (Raw Stream Archive) | `/datalake/bronze/transactions` | Parquet, partitioned by `dt=YYYY-MM-DD` (ingestion/event day; preserves raw JSON payload + Kafka metadata) | `streaming/bronze_writer.py` (`fraud-spark`) -> Pig / Hive Bronze |
+| **Bronze** (Raw Stream Archive) | `/datalake/bronze/transactions` | Parquet, partitioned by `ingest_date=YYYY-MM-DD` (exact unparsed schema: `raw_json: string`, `kafka_key: string`, `kafka_partition: int`, `kafka_offset: bigint`, `kafka_ts: timestamp`, `ingest_date: string`; corrupted & duplicate lines preserved as-is) | `streaming/bronze_writer.py` (`fraud-spark`) -> Pig / Hive Bronze |
 | **Quarantine** (Rejected Stream/Batch Rows) | `/datalake/bronze/quarantine` | Parquet, partitioned by `dt=YYYY-MM-DD` (`raw_value`, `rejection_reason`, `ingested_at`) | `streaming/fraud_scorer.py` & Pig -> Audit |
 | **Silver** (Cleaned, Validated, Deduplicated) | `/datalake/silver/transactions`<br>`/datalake/silver/paysim` | Parquet / Tab-delimited clean partitions by `dt=YYYY-MM-DD` | Pig / MapReduce / Spark -> Hive Silver |
 | **Gold** (Scored Transactions & Aggregations) | `/datalake/gold/scored_transactions`<br>`/datalake/gold/daily_kpis` | Parquet, partitioned by `dt=YYYY-MM-DD` | `streaming/fraud_scorer.py` & Batch -> Hive Gold |
@@ -143,9 +143,19 @@ All HDFS paths reside under `hdfs://namenode:9000`:
    - **RowKey**: `<reverse_epoch_ms>_<id_transaction>` (enables instant top-N latest alert scans in `< 50 ms` for Streamlit).
    - **Column Families**:
      - `tx`: `id_transaction`, `ts`, `id_client`, `id_commercant`, `categorie`, `montant`, `canal`, `ville`, `pays`, `type_carte`
-     - `score`: `fraud_probability`, `threshold`, `scored_at`, `latency_ms`
+     - `score`: `fraud_probability`, `threshold`, `kafka_ts_ms`, `scored_at_ms`, `scored_at`, `latency_ms`
 2. **Table `profils`**:
    - **RowKey**: `<id_client>` (e.g. `C003093`)
    - **Column Families**:
      - `ref`: `ville`, `segment`, `date_inscription`, `age`
      - `stats`: `tx_count`, `total_montant`, `avg_montant`, `max_montant`, `last_ts`, `last_ville`, `last_pays`, `alert_count`
+
+---
+
+## 6. End-to-End Latency Measurement Contract (`< 5 s` SLA)
+
+Because the JSON payload field `ts` is a synthetic historical event timestamp (`2026-01-01` .. `2026-06-30`), real-time pipeline latency is NEVER computed from `ts`. Instead:
+
+- **`t0` (`kafka_ts_ms`)**: The **Kafka record timestamp** (`CREATE_TIME`, epoch milliseconds) assigned when `generator/replay.py` publishes the message to `transactions` (captured in Spark via `CAST(timestamp AS DOUBLE) * 1000` / `kafka_ts` and recorded in `data/eval/injected_fraud_ids.csv`).
+- **`t1` (`scored_at_ms`)**: Captured in `streaming/fraud_scorer.py` inside the `foreachBatch` sink (`int(time.time() * 1000)`) **immediately after** `hbase_table("alertes").put(...)` commits the alert row via HBase Thrift (`hbase:9090`).
+- **Stored & Displayed Latency**: Both `score:kafka_ts_ms` (`t0`), `score:scored_at_ms` (`t1`), and `score:latency_ms` (`t1 - t0`) are persisted on every row in HBase `alertes`, allowing the Streamlit dashboard and evaluation script to audit `t1 - t0 < 5000 ms` per alert.
