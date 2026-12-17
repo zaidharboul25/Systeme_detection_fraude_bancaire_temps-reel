@@ -6,6 +6,7 @@ import argparse
 import json
 
 import numpy as np
+from pyspark.mllib.evaluation import BinaryClassificationMetrics
 from pyspark.sql import SparkSession
 
 
@@ -35,6 +36,11 @@ def main() -> int:
             raise RuntimeError(f"Validation score set is empty for {family}")
         labels = np.asarray([int(row.label) for row in rows], dtype=np.int8)
         scores = np.asarray([float(row.fraud_probability) for row in rows], dtype=np.float64)
+        auc_pr = float(
+            BinaryClassificationMetrics(
+                spark.sparkContext.parallelize(list(zip(scores.tolist(), labels.astype(float).tolist())))
+            ).areaUnderPR
+        )
         positives = int(labels.sum())
         if positives == 0:
             raise RuntimeError(f"Validation split has no fraud positives for {family}")
@@ -61,6 +67,7 @@ def main() -> int:
 
         family_results[family] = {
             "status": status,
+            "validation_auc_pr": auc_pr,
             "threshold": chosen[0],
             "validation_recall": chosen[1],
             "validation_precision": chosen[2],
@@ -73,6 +80,7 @@ def main() -> int:
         }
     result = {
         "models": family_results,
+        "selected_model": max(family_results, key=lambda family: family_results[family]["validation_auc_pr"]),
         "C_fn": args.c_fn,
         "C_fp": args.c_fp,
         "min_recall": args.min_recall,

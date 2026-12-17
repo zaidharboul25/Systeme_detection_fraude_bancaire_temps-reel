@@ -1,0 +1,32 @@
+# Model Evaluation (v1)
+
+- Temporal split by payload date: train `2026-01-01`–`2026-05-07`, validation `2026-05-08`–`2026-06-03`, test `2026-06-04`–`2026-06-30` (7,552 rows, 111 frauds).
+- Validation-selected model: **RandomForest** (validation AUC-PR `0.778976`).
+- Business cost: `C_fn=500.0`, `C_fp=10.0`; threshold constraint: recall ≥ `0.80` on validation.
+- Test confidence intervals use percentile bootstrap, 1,000 resamples, seed `20261217`; the test split was scored once for both finalists.
+- AUC-PR uses trapezoidal area under the precision-recall curve; on validation the bootstrap estimator was `0.779366` vs Spark `areaUnderPR` `0.778976` for the selected forest.
+
+## Final Test Metrics
+
+| Model | Threshold | AUC-PR (95% CI) | Recall (95% CI) | Precision (95% CI) | F1 | TP | FP | FN | TN | Cost |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| LogisticRegression | 0.282900 | 0.3962 [0.3037, 0.5138] | 0.9099 [0.8571, 0.9600] | 0.0950 [0.0774, 0.1140] | 0.1721 | 101 | 962 | 10 | 6479 | 14620 |
+| RandomForest | 0.363512 | 0.6809 [0.6011, 0.7598] | 0.9189 [0.8641, 0.9681] | 0.1339 [0.1096, 0.1595] | 0.2337 | 102 | 660 | 9 | 6781 | 11100 |
+
+## Selected Model Segment Recall (RandomForest)
+
+| Segment | Rows | Frauds | Missed frauds | Recall |
+|---|---:|---:|---:|---:|
+| hour<5 & canal=en_ligne | 82 | 21 | 1 | 0.952381 |
+| pays!=MA | 566 | 30 | 2 | 0.933333 |
+| burst-flagged | 8 | 8 | 0 | 1.000000 |
+| none of these | 6902 | 53 | 6 | 0.886792 |
+
+By requested segment, most misses: none of these (6 false negatives). By transaction category, most misses: alimentation, electronique (3 false negatives each).
+
+## Validation Thresholds
+
+| Model | Validation AUC-PR | Threshold | Recall | Precision | Cost | Status |
+|---|---:|---:|---:|---:|---:|---|
+| LogisticRegression | 0.484472 | 0.282900 | 0.951220 | 0.113262 | 12160 | feasible |
+| RandomForest | 0.778976 | 0.363512 | 0.943089 | 0.151042 | 10020 | feasible |
