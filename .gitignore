@@ -1,0 +1,18 @@
+# Byte-compiled / Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Raw and generated data (keep README.md inside data/raw/)
+data/raw/*.csv
+data/raw/*.jsonl
+data/raw/*.txt
+data/archive/
+data/eval_labels*.csv
+
+# Spark / Java / Local logs
+metastore_db/
+derby.log
+spark-warehouse/
+*.log

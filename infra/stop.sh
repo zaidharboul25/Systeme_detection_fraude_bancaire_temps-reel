@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+COMPOSE_FILE="${SCRIPT_DIR}/docker-compose.yml"
+
+usage() {
+  cat <<EOF
+Usage: bash infra/stop.sh [profile ...] [--volumes]
+
+Profiles:
+  core       Stop HDFS + YARN containers
+  stream     Stop Kafka + HBase + Spark containers
+  batch      Stop Hive + Pig containers
+  all        Stop all profiles (default when no profile is passed)
+  --volumes  Also remove named Docker volumes (wipes HDFS/Kafka/HBase state)
+
+Examples:
+  bash infra/stop.sh batch
+  bash infra/stop.sh stream
+  bash infra/stop.sh
+  bash infra/stop.sh all --volumes
+EOF
+}
+
+PROFILES=()
+REMOVE_VOLUMES=0
+
+for arg in "$@"; do
+  case "$arg" in
+    core|stream|batch)
+      PROFILES+=("$arg")
+      ;;
+    all)
+      PROFILES=(core stream batch)
+      ;;
+    --volumes|-v)
+      REMOVE_VOLUMES=1
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "[ERROR] Unknown argument: '$arg'" >&2
+      usage
+      exit 1
+      ;;
+  esac
+done
+
+if [ "${#PROFILES[@]}" -eq 0 ]; then
+  PROFILES=(core stream batch)
+fi
+
+if [ "${#PROFILES[@]}" -eq 3 ]; then
+  DOWN_ARGS=(--profile core --profile stream --profile batch down)
+  if [ "$REMOVE_VOLUMES" -eq 1 ]; then
+    DOWN_ARGS+=(-v)
+  fi
+  echo "[stop.sh] Stopping all profiles..."
+  docker compose -f "${COMPOSE_FILE}" "${DOWN_ARGS[@]}"
+else
+  PROFILE_FLAGS=()
+  for p in "${PROFILES[@]}"; do
+    PROFILE_FLAGS+=(--profile "$p")
+  done
+  echo "[stop.sh] Stopping selected profile(s): ${PROFILES[*]}"
+  docker compose -f "${COMPOSE_FILE}" "${PROFILE_FLAGS[@]}" stop
+  docker compose -f "${COMPOSE_FILE}" "${PROFILE_FLAGS[@]}" rm -f
+fi
+
+echo "[stop.sh] Remaining running containers:"
+docker compose -f "${COMPOSE_FILE}" --profile core --profile stream --profile batch ps
