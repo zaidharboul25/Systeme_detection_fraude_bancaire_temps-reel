@@ -153,6 +153,23 @@ def select_seeded_fraud_burst(
     return minted
 
 
+NOISE_DEFECTS = ("duplicate", "truncated_json", "missing_field", "negative_amount", "invalid_ts")
+
+
+def apply_defect(defect: str, payload: str) -> str:
+    """Return the defective copy of a clean JSON payload (never touches is_fraud: the payload has none)."""
+    if defect == "truncated_json":
+        return payload[: len(payload) // 2]
+    obj = json.loads(payload)
+    if defect == "missing_field":
+        obj.pop("ville")
+    elif defect == "negative_amount":
+        obj["montant"] = -abs(obj["montant"])
+    elif defect == "invalid_ts":
+        obj["ts"] = "2026-13-45T99:99:99"
+    return json.dumps(obj)
+
+
 def row_to_clean_payload(row: dict[str, Any]) -> str:
     payload = {
         "id_transaction": str(row["id_transaction"]).strip(),
@@ -337,6 +354,14 @@ def parse_args() -> argparse.Namespace:
         "(instead of after the stream); needs the original rows to be part of the stream.",
     )
     parser.add_argument(
+        "--noise-rate",
+        type=float,
+        default=0.0,
+        help="Percent of clean rows (within --from-date/--to-date) that get exactly one defect: duplicate, "
+        "truncated JSON, missing field, negative amount or invalid ts -> data/eval/noise_injected.csv.",
+    )
+    parser.add_argument("--noise-seed", type=int, default=7, help="Seed of the noise selection.")
+    parser.add_argument(
         "--seed",
         type=int,
         default=2026,
@@ -376,7 +401,10 @@ def main() -> None:
     labels_mode = "a" if (args.append_eval and labels_out_path.exists()) else "w"
 
     sent_total = 0
-    sent_by_source = {"clean": 0, "sale": 0, "fraud_burst": 0}
+    sent_by_source = {"clean": 0, "sale": 0, "fraud_burst": 0, "noise_dup": 0}
+    noise_rng = random.Random(args.noise_seed)
+    noise_rows: list[list[Any]] = []
+    dup_queue: list[list[Any]] = []  # [due_sent_total, client_key, payload]
     pending_futures: list[tuple[Any, list[Any]]] = []
     start_perf = time.perf_counter()
 
@@ -442,9 +470,25 @@ def main() -> None:
             )
             throttle(sent_total)
 
+        def send_due_duplicates(force: bool = False) -> None:
+            nonlocal sent_total
+            for item in [d for d in dup_queue if force or sent_total >= d[0]]:
+                dup_queue.remove(item)
+                producer.send(args.topic, key=item[1], value=item[2])
+                sent_total += 1
+                sent_by_source["noise_dup"] += 1
+                throttle(sent_total)
+
         for client_key, raw_payload, tx_id, is_fraud, src_tag in iter_combined_stream(
             args.source, args.limit, args.seed, sale_labels, args.from_date, args.to_date
         ):
+            if args.noise_rate > 0 and src_tag == "clean" and noise_rng.random() * 100 < args.noise_rate:
+                defect = noise_rng.choice(NOISE_DEFECTS)
+                noise_rows.append([tx_id, defect, client_key, sent_total])
+                if defect == "duplicate":
+                    dup_queue.append([sent_total + 1 + noise_rng.randint(2, 8), client_key, raw_payload])
+                else:
+                    raw_payload = apply_defect(defect, raw_payload)
             fut = producer.send(args.topic, key=client_key, value=raw_payload)
             pending_futures.append((fut, [tx_id, is_fraud, src_tag]))
             sent_total += 1
@@ -454,6 +498,7 @@ def main() -> None:
             throttle(sent_total)
             if args.burst_interleave and tx_id in burst_by_original:
                 send_burst_row(burst_by_original.pop(tx_id))
+            send_due_duplicates()
 
             if sent_total % 10000 == 0:
                 elapsed = max(1e-6, time.perf_counter() - start_perf)
@@ -462,7 +507,14 @@ def main() -> None:
                     f"sale={sent_by_source['sale']:,}) eff_rate={sent_total / elapsed:.1f} msg/s"
                 )
 
+        send_due_duplicates(force=True)
         flush_pending(label_writer, force_all=True)
+        if args.noise_rate > 0:
+            with (EVAL_DIR / "noise_injected.csv").open("w", newline="", encoding="utf-8") as nfh:
+                noise_writer = csv.writer(nfh)
+                noise_writer.writerow(["id_transaction", "defect", "id_client", "stream_index"])
+                noise_writer.writerows(noise_rows)
+            print(f"[replay] Noise injected: {len(noise_rows)} rows -> {EVAL_DIR / 'noise_injected.csv'}")
 
         if args.burst_interleave and burst_by_original:
             print(f"[replay] WARNING: {len(burst_by_original)} burst originals were not in the stream; sending them last")
@@ -504,7 +556,7 @@ def main() -> None:
     print(
         f"[replay] DONE: total_sent={sent_total:,} "
         f"(clean={sent_by_source['clean']:,}, sale={sent_by_source['sale']:,}, "
-        f"fraud_burst={sent_by_source['fraud_burst']:,}) in {total_elapsed:.2f}s "
+        f"fraud_burst={sent_by_source['fraud_burst']:,}, noise_dup={sent_by_source['noise_dup']:,}) in {total_elapsed:.2f}s "
         f"({sent_total / total_elapsed:.1f} msg/s)"
     )
     print(f"[replay] Ground-truth side file : {labels_out_path}")
