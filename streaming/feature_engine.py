@@ -4,6 +4,7 @@ State per client (plain dict):
     ref:   {"ville", "segment", "date_inscription" (YYYY-MM-DD), "age"}
     tx_count, total_montant (running double sum, see prior_avg_amount), last_ts (epoch s), last_ville,
     last5   -> prior amounts in cents, oldest first, at most 5
+    recent_ids -> 64-bit hashes of the last RECENT_IDS_CAP processed id_transaction (idempotency)
     recent  -> [(epoch s, ville), ...] oldest first, prior events of the last 24h, at most RECENT_CAP
 
 Transactions of one client must be processed in (ts, id_transaction) order, the
@@ -14,6 +15,7 @@ only the transactions processed before it (strictly past AS-OF).
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import math
 from collections import namedtuple
@@ -22,6 +24,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 
 RECENT_CAP = 64
+RECENT_IDS_CAP = 64
 WINDOW_1H = 3600
 WINDOW_24H = 86400
 NO_PREV_SECONDS = 999999
@@ -47,7 +50,13 @@ def empty_state(ref: dict) -> dict:
         "last_ville": "",
         "last5": [],
         "recent": [],
+        "recent_ids": [],
     }
+
+
+def id_hash(id_transaction: str) -> int:
+    """Signed 64-bit hash of a transaction id (fixed width in HBase; collision odds ~ 1e-17 per pair)."""
+    return int.from_bytes(hashlib.blake2b(id_transaction.encode("utf-8"), digest_size=8).digest(), "big", signed=True)
 
 
 def parse_ts(ts: str) -> datetime:
@@ -138,6 +147,7 @@ def _advance(state: dict, tx: dict, epoch: int, cents: int) -> None:
     state["last5"] = (state["last5"] + [cents])[-5:]
     kept = [(ts, city) for ts, city in state["recent"] if epoch - ts <= WINDOW_24H]
     state["recent"] = (kept + [(epoch, tx["ville"])])[-RECENT_CAP:]
+    state["recent_ids"] = (state["recent_ids"] + [id_hash(tx["id_transaction"])])[-RECENT_IDS_CAP:]
 
 
 def compute_client_features(state: dict, txs: list, feature_names: list):
@@ -182,3 +192,70 @@ def process_batch(states: dict, txs: list, feature_names: list):
         rows.extend(client_rows)
     rows.sort(key=lambda r: (to_epoch(parse_ts(r.ts)), r.id_transaction))
     return rows, new_states
+
+
+def _probe_computable() -> frozenset:
+    dummy = {
+        "id_transaction": "probe", "ts": "2026-01-01 00:00:00", "id_client": "probe", "montant": 1.0,
+        "categorie": "c", "canal": "c", "ville": "v", "pays": "MA", "type_carte": "t",
+    }
+    state = empty_state({"ville": "v", "segment": "s", "date_inscription": "2020-01-01", "age": 30})
+    return frozenset(_compute_all(state, dummy, 0, parse_ts(dummy["ts"])))
+
+
+COMPUTABLE_FEATURES = _probe_computable()
+
+REJECT_REASONS = ("invalid_json", "bad_field", "unknown_client", "out_of_order", "duplicate")
+
+
+def process_batch_checked(states: dict, txs: list, feature_names: list):
+    """Like process_batch, but a bad transaction becomes a reject instead of an exception.
+
+    Returns (rows, new_states, rejects) with rejects = [(tx, reason)], reason in
+    unknown_client / duplicate / out_of_order / bad_field. Order of checks per transaction:
+    duplicate (id already in the profile or earlier in the batch), out_of_order, then feature errors.
+    Inputs are not modified; a rejected transaction never changes any state.
+    """
+    unknown = [n for n in feature_names if n not in COMPUTABLE_FEATURES]
+    if unknown:
+        raise KeyError(f"engine cannot compute model inputs listed in metadata: {unknown}")
+    by_client = {}
+    for tx in txs:
+        by_client.setdefault(tx["id_client"], []).append(tx)
+    rows, new_states, rejects = [], {}, []
+    for client, client_txs in by_client.items():
+        base = states.get(client)
+        if not base or "ref" not in base:
+            rejects.extend((tx, "unknown_client") for tx in client_txs)
+            continue
+        state = copy.deepcopy(base)
+        seen = set(state["recent_ids"])
+
+        def order_key(t):
+            try:
+                return (to_epoch(parse_ts(t["ts"])), t["id_transaction"])
+            except (ValueError, TypeError, KeyError):
+                return (-1, str(t.get("id_transaction")))
+
+        for tx in sorted(client_txs, key=order_key):
+            digest = id_hash(tx["id_transaction"])
+            if digest in seen:
+                rejects.append((tx, "duplicate"))
+                continue
+            try:
+                dt = parse_ts(tx["ts"])
+                epoch = to_epoch(dt)
+                if state["tx_count"] and epoch < state["last_ts"]:
+                    rejects.append((tx, "out_of_order"))
+                    continue
+                computed = _compute_all(state, tx, epoch, dt)
+                cents = to_cents(float(tx["montant"]))
+            except (ValueError, TypeError, KeyError, ArithmeticError):
+                rejects.append((tx, "bad_field"))
+                continue
+            rows.append(FeatureRow(tx["id_transaction"], tx["id_client"], tx["ts"], {n: computed[n] for n in feature_names}))
+            _advance(state, tx, epoch, cents)
+            seen.add(digest)
+        new_states[client] = state
+    rows.sort(key=lambda r: (to_epoch(parse_ts(r.ts)), r.id_transaction))
+    return rows, new_states, rejects

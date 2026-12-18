@@ -17,7 +17,10 @@ All integers are big-endian signed (`>q` = 8 bytes, `>i` = 4 bytes). Codec: `str
 | `stats:last_ts` | `>q` | Epoch seconds of the last processed transaction; `0` if none |
 | `stats:last_ville` | UTF-8 (<= 16 bytes) | City of the last processed transaction; empty if none |
 | `stats:last5_cents` | `5 x >q` (40 bytes) | Last 5 prior amounts in cents, oldest first, left-padded with `0`; valid entries = `min(tx_count, 5)` |
+| `stats:recent_ids` | `N x >q` (`N <= 64`) | Signed 64-bit BLAKE2b hashes of the last 64 processed `id_transaction`, oldest first; idempotency check of the scorer |
 | `stats:recent24h` | `N x (>q ts, 16s city)` (24 bytes each, `N <= 64`) | Prior events of the last 24 h, oldest first; city NUL-padded |
+
+Special row `_batch_marker` (cells `stats:last_batch_id` `>q`, `stats:last_query_id` UTF-8): written with every batch's profile updates by `fraud_scorer.py`; a batch of the same streaming query whose id is already stored is skipped when Spark replays it after a crash.
 
 A client with `ref` cells only (no `stats` cells) is a cold-start client.
 

@@ -14,6 +14,8 @@ Spark `3.5.3` Structured Streaming jobs executed inside `fraud-spark` (`--master
 4. `feature_engine.py` / `profile_codec.py` / `profile_io.py`: pure sequential feature engine, HBase `profils` codec, Spark/HBase glue (`docs/profils_schema.md`).
 5. `parity_check.py` / `score_parity.py`: replay of the test period vs `gold_client_features`, then `/models/v2` score parity.
 
+6. `fraud_scorer.py`: Kafka `transactions` -> validation + dedupe -> `feature_engine` with HBase `profils` -> `/models/v2` (threshold, high-severity threshold and feature list read from `/models/v2/metadata.json`) -> HBase `alertes` / `alertes_live` (`docs/alertes_schema.md`), Kafka `alertes`, Parquet `/datalake/gold/scored_transactions/dt=<payload day>/batch_id=<n>` and rejects in `/datalake/bronze/quarantine/dt=<ingest day>/batch_id=<n>` (`raw_value`, `rejection_reason`, `ingested_at`). Checkpoint `/checkpoints/scorer`.
+
 ## Commands
 
 ```bash
@@ -24,6 +26,10 @@ docker exec fraud-spark spark-submit --master local[2] /workspace/streaming/bron
 docker exec fraud-spark spark-submit --master 'local[2]' /workspace/streaming/parity_check.py
 docker exec fraud-spark spark-submit --master 'local[2]' /workspace/streaming/score_parity.py
 python -m unittest discover -s tests
+
+# Scoring job (reset first; the offsets file makes the job skip older replays without deleting topic data)
+bash hbase/reset_state.sh
+docker exec -d fraud-spark bash -c "spark-submit --master 'local[2]' /workspace/streaming/fraud_scorer.py --starting-offsets @/workspace/data/eval/scorer_start_offsets.json > /workspace/data/eval/logs/scorer.log 2>&1"
 
 # Verify Bronze offset continuity & zero duplicates/losses after restart
 docker exec fraud-spark spark-submit --master local[2] /workspace/streaming/verify_bronze_offsets.py

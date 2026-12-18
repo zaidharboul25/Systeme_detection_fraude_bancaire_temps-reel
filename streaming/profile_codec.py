@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import struct
 
-from feature_engine import RECENT_CAP, empty_state
+from feature_engine import RECENT_CAP, RECENT_IDS_CAP, empty_state
 
 CITY_WIDTH = 16
 _ENTRY = struct.Struct(f">q{CITY_WIDTH}s")
@@ -24,6 +24,7 @@ STATS_COLUMNS = (
     b"stats:last_ville",
     b"stats:last5_cents",
     b"stats:recent24h",
+    b"stats:recent_ids",
 )
 ALL_COLUMNS = REF_COLUMNS + STATS_COLUMNS
 
@@ -57,6 +58,7 @@ def encode_stats(state: dict) -> dict:
         b"stats:last_ville": _city(state["last_ville"]),
         b"stats:last5_cents": _LAST5.pack(*([0] * (5 - len(last5)) + list(last5))),
         b"stats:recent24h": b"".join(_ENTRY.pack(ts, _city(city)) for ts, city in recent),
+        b"stats:recent_ids": b"".join(_Q.pack(h) for h in state["recent_ids"][-RECENT_IDS_CAP:]),
     }
 
 
@@ -90,4 +92,6 @@ def decode_state(cells: dict) -> dict:
     state["recent"] = [
         (ts, city.rstrip(b"\x00").decode("utf-8")) for ts, city in _ENTRY.iter_unpack(blob)
     ]
+    blob = cells.get(b"stats:recent_ids", b"")
+    state["recent_ids"] = [h for (h,) in _Q.iter_unpack(blob)]
     return state

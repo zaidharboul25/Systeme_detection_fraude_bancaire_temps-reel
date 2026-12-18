@@ -1,0 +1,352 @@
+"""Kafka -> feature engine (HBase profils state) -> /models/v2 -> alerts. Spark Structured Streaming job.
+
+Thresholds and the model input list are read from /models/v2/metadata.json, never hardcoded.
+Per micro-batch (foreachBatch): validate, batch-get profils, sequential per-client features, score,
+HBase alertes + alertes_live, Kafka `alertes`, Parquet scored rows and rejects, and LAST the profils
+write together with a batch marker. Every output before that write is idempotent, so a batch that is
+replayed after a crash gives the same final state (a batch whose marker is already stored is skipped).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+import traceback
+from collections import Counter
+from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from kafka import KafkaProducer
+from pyspark.ml import PipelineModel
+from pyspark.sql import SparkSession, functions as F, types as T
+
+from alert_codec import alert_cells, alert_key, live_key
+from feature_engine import (
+    REJECT_REASONS,
+    load_feature_names,
+    parse_ts,
+    process_batch_checked,
+    to_epoch,
+)
+from profile_codec import decode_state, encode_state
+from profile_io import HDFS, TABLE, connect
+from tx_validation import validate_message
+
+METADATA_PATH = f"{HDFS}/models/v2/metadata.json"
+MODEL_PATH = f"{HDFS}/models/v2"
+SCORED_PATH = f"{HDFS}/datalake/gold/scored_transactions"
+REJECTS_PATH = f"{HDFS}/datalake/bronze/quarantine"
+MARKER_ROW = b"_batch_marker"
+MARKER_CELL = b"stats:last_batch_id"
+MARKER_QUERY_CELL = b"stats:last_query_id"
+
+FROZEN_FIELDS = (
+    "id_transaction", "ts", "id_client", "id_commercant", "categorie", "montant", "canal", "ville", "pays", "type_carte",
+)
+FROZEN_SCHEMA = T.StructType([T.StructField(name, T.StringType()) for name in FROZEN_FIELDS])
+
+SCORED_SCHEMA = T.StructType(
+    [
+        T.StructField("id_transaction", T.StringType()),
+        T.StructField("ts", T.StringType()),
+        T.StructField("id_client", T.StringType()),
+        T.StructField("id_commercant", T.StringType()),
+        T.StructField("categorie", T.StringType()),
+        T.StructField("montant", T.DoubleType()),
+        T.StructField("canal", T.StringType()),
+        T.StructField("ville", T.StringType()),
+        T.StructField("pays", T.StringType()),
+        T.StructField("type_carte", T.StringType()),
+        T.StructField("fraud_probability", T.DoubleType()),
+        T.StructField("threshold", T.DoubleType()),
+        T.StructField("is_alert", T.IntegerType()),
+        T.StructField("severity", T.StringType()),
+        T.StructField("kafka_ts_ms", T.LongType()),
+        T.StructField("scored_at_ms", T.LongType()),
+        T.StructField("dt", T.StringType()),
+        T.StructField("batch_id", T.LongType()),
+    ]
+)
+REJECT_SCHEMA = T.StructType(
+    [
+        T.StructField("raw_value", T.StringType()),
+        T.StructField("rejection_reason", T.StringType()),
+        T.StructField("ingested_at", T.StringType()),
+        T.StructField("dt", T.StringType()),
+        T.StructField("batch_id", T.LongType()),
+    ]
+)
+
+
+def parse_args():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--bootstrap", default="kafka:29092")
+    parser.add_argument("--topic", default="transactions")
+    parser.add_argument("--alerts-topic", default="alertes")
+    parser.add_argument("--checkpoint", default=f"{HDFS}/checkpoints/scorer")
+    parser.add_argument("--starting-offsets", default="earliest", help="earliest | latest | JSON | @file.json (file maps topic -> partition -> offset)")
+    parser.add_argument("--max-offsets-per-trigger", type=int, default=0, help="0 = unlimited")
+    parser.add_argument("--trigger-seconds", type=float, default=1.0)
+    parser.add_argument("--dedupe-watermark", default="10 minutes")
+    parser.add_argument("--batch-retries", type=int, default=3)
+    return parser.parse_args()
+
+
+def starting_offsets(value: str, topic: str) -> str:
+    if value.startswith("@"):
+        with open(value[1:], encoding="utf-8") as stream:
+            return json.dumps({topic: json.load(stream)[topic]})
+    return value
+
+
+def iso_ms(ms: int) -> str:
+    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{ms % 1000:03d}Z"
+
+
+class Scorer:
+    def __init__(self, spark, args):
+        self.spark, self.args = spark, args
+        metadata = json.loads("\n".join(r["value"] for r in spark.read.text(METADATA_PATH).collect()))
+        if metadata.get("pipeline_hdfs_path") != "/models/v2" or not metadata.get("active_model"):
+            raise RuntimeError("/models/v2/metadata.json must describe the active /models/v2 model")
+        self.feature_names = load_feature_names(json.dumps(metadata))
+        self.threshold = float(metadata["threshold"])
+        self.high_threshold = float(metadata["high_severity_threshold"])
+        self.model = PipelineModel.load(MODEL_PATH)  # loaded once, reused by every micro-batch
+        self.producer = KafkaProducer(
+            bootstrap_servers=[args.bootstrap],
+            key_serializer=lambda k: k.encode("utf-8"),
+            value_serializer=lambda v: v.encode("utf-8"),
+            acks=1,
+            linger_ms=0,
+        )
+        self.connection = None
+        self.numeric = None
+        self._query_id = None
+        print(f"[scorer] model={MODEL_PATH} features={len(self.feature_names)} threshold={self.threshold} "
+              f"high_severity_threshold={self.high_threshold}", flush=True)
+
+    # ---- HBase handles (reconnect on failure) ----
+    def tables(self):
+        if self.connection is None:
+            self.connection = connect()
+        return self.connection
+
+    def reset_connection(self):
+        try:
+            if self.connection is not None:
+                self.connection.close()
+        finally:
+            self.connection = None
+
+    def query_id(self) -> str:
+        """Id of the streaming query, stored by Spark in <checkpoint>/metadata (stable across restarts)."""
+        if self._query_id is None:
+            text = "".join(r["value"] for r in self.spark.read.text(f"{self.args.checkpoint}/metadata").collect())
+            self._query_id = json.loads(text)["id"]
+        return self._query_id
+
+    # ---- scoring ----
+    def score(self, rows):
+        if not rows:
+            return {}
+        t = time.perf_counter()
+        first = rows[0].features
+        if self.numeric is None:
+            self.numeric = {n: not isinstance(first[n], str) for n in self.feature_names}
+        fields = [T.StructField("id_transaction", T.StringType())] + [
+            T.StructField(n, T.DoubleType() if self.numeric[n] else T.StringType()) for n in self.feature_names
+        ]
+        data = [
+            tuple([r.id_transaction] + [float(r.features[n]) if self.numeric[n] else r.features[n] for n in self.feature_names])
+            for r in rows
+        ]
+        frame = self.spark.createDataFrame(data, T.StructType(fields))
+        t_df = time.perf_counter()
+        out = self.model.transform(frame).select("id_transaction", "probability").collect()
+        t_model = time.perf_counter()
+        self.timing["df_ms"] = (t_df - t) * 1000
+        self.timing["model_ms"] = (t_model - t_df) * 1000
+        return {r["id_transaction"]: float(r["probability"][1]) for r in out}
+
+    # ---- one micro-batch ----
+    def process(self, batch_df, batch_id: int):
+        started = time.perf_counter()
+        self.timing = {}
+        t0 = time.perf_counter()
+        records = batch_df.collect()
+        self.timing["read_ms"] = (time.perf_counter() - t0) * 1000
+        table = self.tables().table(TABLE)
+
+        if not records:
+            return
+        query_id = self.query_id()
+        marker = table.row(MARKER_ROW, columns=[MARKER_CELL, MARKER_QUERY_CELL])
+        if (marker and marker[MARKER_QUERY_CELL].decode() == query_id
+                and int.from_bytes(marker[MARKER_CELL], "big", signed=True) >= batch_id):
+            print(json.dumps({"batch": batch_id, "skipped": "already committed", "rows": len(records)}), flush=True)
+            return
+
+        t0 = time.perf_counter()
+        rejects, txs, kafka_ts = [], [], {}
+        for rec in records:
+            tx, reason = validate_message(rec["raw_value"])
+            if reason:
+                rejects.append((rec["raw_value"], reason))
+                continue
+            tx["_raw"] = rec["raw_value"]
+            tx["_kafka_ts_ms"] = int(rec["kafka_ts_ms"])
+            txs.append(tx)
+        self.timing["parse_ms"] = (time.perf_counter() - t0) * 1000
+
+        t0 = time.perf_counter()
+        clients = sorted({tx["id_client"] for tx in txs})
+        states = {}
+        for key, cells in table.rows([c.encode() for c in clients], columns=[b"ref", b"stats"]):
+            states[key.decode()] = decode_state(cells)
+        self.timing["hbase_get_ms"] = (time.perf_counter() - t0) * 1000
+
+        t0 = time.perf_counter()
+        feature_rows, new_states, engine_rejects = process_batch_checked(states, txs, self.feature_names)
+        rejects.extend((tx["_raw"], reason) for tx, reason in engine_rejects)
+        by_id = {tx["id_transaction"]: tx for tx in txs}
+        self.timing["engine_ms"] = (time.perf_counter() - t0) * 1000
+
+        probas = self.score(feature_rows)
+
+        alerts = [(by_id[r.id_transaction], probas[r.id_transaction]) for r in feature_rows
+                  if probas[r.id_transaction] >= self.threshold]
+        t0 = time.perf_counter()
+        alertes, live = self.tables().table("alertes"), self.tables().table("alertes_live")
+        scored_at = int(time.time() * 1000)
+        with alertes.batch(batch_size=500) as b:
+            for tx, p in alerts:
+                epoch = to_epoch(parse_ts(tx["ts"]))
+                b.put(alert_key(tx["id_client"], epoch, tx["id_transaction"]),
+                      alert_cells(tx, p, self.threshold, self.high_threshold, tx["_kafka_ts_ms"], scored_at))
+        t1 = int(time.time() * 1000)  # t1: right after the alertes put committed
+        with alertes.batch(batch_size=500) as b:
+            for tx, p in alerts:
+                epoch = to_epoch(parse_ts(tx["ts"]))
+                b.put(alert_key(tx["id_client"], epoch, tx["id_transaction"]),
+                      alert_cells(tx, p, self.threshold, self.high_threshold, tx["_kafka_ts_ms"], t1))
+        with live.batch(batch_size=500) as b:
+            for tx, p in alerts:
+                b.put(live_key(t1, tx["id_transaction"]),
+                      alert_cells(tx, p, self.threshold, self.high_threshold, tx["_kafka_ts_ms"], t1))
+        self.timing["hbase_put_alerts_ms"] = (time.perf_counter() - t0) * 1000
+
+        t0 = time.perf_counter()
+        for tx, p in alerts:
+            self.producer.send(self.args.alerts_topic, key=tx["id_client"], value=json.dumps({
+                "id_transaction": tx["id_transaction"], "ts": tx["ts"], "scored_at": iso_ms(t1),
+                "id_client": tx["id_client"], "id_commercant": tx["id_commercant"], "categorie": tx["categorie"],
+                "montant": tx["montant"], "canal": tx["canal"], "ville": tx["ville"], "pays": tx["pays"],
+                "type_carte": tx["type_carte"], "fraud_probability": p, "threshold": self.threshold, "is_alert": 1,
+            }, ensure_ascii=False))
+        self.producer.flush()
+        self.timing["kafka_out_ms"] = (time.perf_counter() - t0) * 1000
+
+        t0 = time.perf_counter()
+        scored_rows = []
+        for r in feature_rows:
+            tx, p = by_id[r.id_transaction], probas[r.id_transaction]
+            scored_rows.append((
+                tx["id_transaction"], tx["ts"], tx["id_client"], tx["id_commercant"], tx["categorie"], tx["montant"],
+                tx["canal"], tx["ville"], tx["pays"], tx["type_carte"], p, self.threshold, int(p >= self.threshold),
+                "high" if p >= self.high_threshold else ("alert" if p >= self.threshold else "none"),
+                tx["_kafka_ts_ms"], t1, tx["ts"][:10], batch_id,
+            ))
+        self.write_parquet(scored_rows, SCORED_SCHEMA, SCORED_PATH)
+        ingested = iso_ms(int(time.time() * 1000))
+        today = ingested[:10]
+        reject_rows = [(raw, reason, ingested, today, batch_id) for raw, reason in rejects]
+        self.write_parquet(reject_rows, REJECT_SCHEMA, REJECTS_PATH)
+        self.timing["parquet_ms"] = (time.perf_counter() - t0) * 1000
+
+        t0 = time.perf_counter()
+        with table.batch(batch_size=1000) as b:  # profils and the batch marker go out in the same mutation call
+            for client, state in new_states.items():
+                b.put(client.encode(), encode_state(state))
+            b.put(MARKER_ROW, {MARKER_CELL: batch_id.to_bytes(8, "big", signed=True),
+                               MARKER_QUERY_CELL: query_id.encode()})
+        self.timing["hbase_put_state_ms"] = (time.perf_counter() - t0) * 1000
+
+        counts = Counter(reason for _, reason in rejects)
+        print(json.dumps({
+            "batch": batch_id, "rows": len(records), "scored": len(feature_rows),
+            "rejects": {reason: counts.get(reason, 0) for reason in REJECT_REASONS},
+            "alerts": len(alerts), "batch_ms": round((time.perf_counter() - started) * 1000),
+            "t_ms": {k: round(v) for k, v in self.timing.items()},
+        }), flush=True)
+
+    def write_parquet(self, rows, schema, path):
+        if rows:
+            (self.spark.createDataFrame(rows, schema).write.mode("overwrite")
+             .partitionBy("dt", "batch_id").parquet(path))
+
+    def process_with_retries(self, batch_df, batch_id: int):
+        for attempt in range(1, self.args.batch_retries + 1):
+            try:
+                self.process(batch_df, batch_id)
+                return
+            except Exception:  # infrastructure failure (HBase/HDFS/Kafka): safe to retry, outputs are idempotent
+                print(f"[scorer] batch {batch_id} attempt {attempt} failed:\n{traceback.format_exc()}", flush=True)
+                self.reset_connection()
+                if attempt == self.args.batch_retries:
+                    raise
+                time.sleep(2 * attempt)
+
+
+def main() -> int:
+    args = parse_args()
+    spark = (SparkSession.builder.appName("fraud-scorer")
+             .config("spark.sql.shuffle.partitions", "3")
+             .config("spark.sql.sources.partitionOverwriteMode", "dynamic")
+             .getOrCreate())
+    spark.sparkContext.setLogLevel("WARN")
+    scorer = Scorer(spark, args)
+
+    reader = (spark.readStream.format("kafka")
+              .option("kafka.bootstrap.servers", args.bootstrap)
+              .option("subscribe", args.topic)
+              .option("startingOffsets", starting_offsets(args.starting_offsets, args.topic))
+              .option("failOnDataLoss", "false"))
+    if args.max_offsets_per_trigger > 0:
+        reader = reader.option("maxOffsetsPerTrigger", args.max_offsets_per_trigger)
+    raw = reader.load().select(
+        F.col("value").cast("string").alias("raw_value"),
+        F.col("partition").alias("kafka_partition"),
+        F.col("offset").alias("kafka_offset"),
+        (F.col("timestamp").cast("double") * 1000).cast("long").alias("kafka_ts_ms"),
+    )
+    parsed = raw.withColumn("j", F.from_json("raw_value", FROZEN_SCHEMA))
+    event_ts = F.to_timestamp(F.regexp_replace(F.col("j.ts"), "T", " "), "yyyy-MM-dd HH:mm:ss")
+    parsed = (
+        parsed.withColumn("event_ts", event_ts)
+        .withColumn("dedupe_id", F.coalesce(
+            F.when(F.length(F.trim(F.col("j.id_transaction"))) > 0, F.col("j.id_transaction")),
+            F.concat(F.lit("invalid-"), F.col("kafka_partition"), F.lit("-"), F.col("kafka_offset")),
+        ))
+        .select("raw_value", "kafka_partition", "kafka_offset", "kafka_ts_ms", "event_ts", "dedupe_id")
+    )
+    deduped = (parsed.filter(F.col("event_ts").isNotNull())
+               .withWatermark("event_ts", args.dedupe_watermark)
+               .dropDuplicatesWithinWatermark(["dedupe_id"]))
+    stream = deduped.unionByName(parsed.filter(F.col("event_ts").isNull())).select("raw_value", "kafka_ts_ms", "event_ts")
+
+    query = (stream.writeStream
+             .foreachBatch(scorer.process_with_retries)
+             .option("checkpointLocation", args.checkpoint)
+             .trigger(processingTime=f"{args.trigger_seconds:g} seconds")
+             .start())
+    query.awaitTermination()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
