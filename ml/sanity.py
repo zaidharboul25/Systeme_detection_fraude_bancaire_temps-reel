@@ -23,6 +23,11 @@ from train import (
 
 RANDOM_SEED = 20261217
 SPECIAL_FLAGS = ["hour_lt_5", "foreign_country", "burst_flag"]
+SINGLE_FEATURE_AUPR_LIMIT = 0.50
+HIGH_AUPR_WHITELIST = {
+    "burst_flag": "Diagnostic only; it is derived from transaction counts and is excluded from model inputs.",
+    "tx_count_prev_1h": "Allowed streaming feature; it counts prior events from HBase profils before the current event.",
+}
 
 
 def add_class_weights(train):
@@ -109,8 +114,22 @@ def main() -> int:
         single_feature_scores[feature] = score
         print(f"Single-feature validation AUC-PR: {feature}={score:.6f}")
 
-    too_high = {feature: score for feature, score in single_feature_scores.items() if score > 0.90}
-    print("Single-feature AUC-PR > 0.90:", too_high if too_high else "none")
+    high_scores = {
+        feature: score
+        for feature, score in single_feature_scores.items()
+        if score > SINGLE_FEATURE_AUPR_LIMIT
+    }
+    unwhitelisted_high_scores = {
+        feature: score for feature, score in high_scores.items() if feature not in HIGH_AUPR_WHITELIST
+    }
+    print(f"Single-feature AUC-PR > {SINGLE_FEATURE_AUPR_LIMIT:.2f}:")
+    if high_scores:
+        for feature, score in sorted(high_scores.items()):
+            justification = HIGH_AUPR_WHITELIST.get(feature)
+            suffix = f" [WHITELISTED: {justification}]" if justification else " [FAIL: not whitelisted]"
+            print(f"  {feature}={score:.6f}{suffix}")
+    else:
+        print("  none")
 
     model = PipelineModel.load(MODEL_TMP)
     forest = next((stage for stage in model.stages if isinstance(stage, RandomForestClassificationModel)), None)
@@ -177,7 +196,9 @@ def main() -> int:
         f"validation fraud rate={validation_rate:.6f}, ratio={ratio:.3f}x"
     )
 
-    failed = bool(too_high) or not (0.5 <= ratio <= 2.0)
+    failed = bool(unwhitelisted_high_scores) or not (0.5 <= ratio <= 2.0)
+    if unwhitelisted_high_scores:
+        print(f"STOP: unwhitelisted single-feature AUC-PR exceeds {SINGLE_FEATURE_AUPR_LIMIT:.2f}: {unwhitelisted_high_scores}")
     print("Sanity gate:", "STOP" if failed else "passed")
     spark.stop()
     return 2 if failed else 0
