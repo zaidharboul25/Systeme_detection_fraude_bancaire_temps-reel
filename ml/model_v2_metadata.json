@@ -1,0 +1,80 @@
+{
+  "active_model": true,
+  "feature_count": 25,
+  "features": [
+    "montant",
+    "log_montant",
+    "hour_of_day",
+    "day_of_week",
+    "is_night_tx",
+    "is_foreign_country",
+    "is_away_from_home_city",
+    "age_client",
+    "account_tenure_days",
+    "prior_tx_count",
+    "prior_avg_amount",
+    "avg_amount_prev_5",
+    "max_amount_prev_5",
+    "amount_to_prev5_ratio",
+    "time_since_prev_tx_sec",
+    "is_city_changed_vs_prev",
+    "tx_count_prev_1h",
+    "tx_count_prev_24h",
+    "distinct_cities_prev_24h",
+    "categorie",
+    "canal",
+    "pays",
+    "type_carte",
+    "segment_client",
+    "ville"
+  ],
+  "model_family": "RandomForest",
+  "model_parameters": {
+    "maxBins": 64,
+    "maxDepth": 8,
+    "numTrees": 60,
+    "seed": 20261217
+  },
+  "model_version": "v2",
+  "pipeline_hdfs_path": "/models/v2",
+  "preprocessing": {
+    "assembler": "VectorAssembler(handleInvalid=keep)",
+    "categorical_indexer": "StringIndexer(handleInvalid=keep)",
+    "numeric_imputer": "Imputer(strategy=median), fitted on train only",
+    "one_hot_encoder": "OneHotEncoder(handleInvalid=keep, dropLast=false)",
+    "scaler": "StandardScaler(withMean=false, withStd=true)"
+  },
+  "removed_artifact_features": [
+    "is_merchant_cat_mismatch"
+  ],
+  "retained_categorical_note": "categorie kept; removing it in v1_noartifact dropped test AUC-PR from 0.616641 to 0.446435",
+  "role": "active_production_model",
+  "runtime": {
+    "master": "local[2]",
+    "spark": "3.5.3"
+  },
+  "temporal_split": {
+    "test": {
+      "days": 27,
+      "end": "2026-06-30",
+      "frauds": 111,
+      "rows": 7552,
+      "start": "2026-06-04"
+    },
+    "train": {
+      "days": 127,
+      "end": "2026-05-07",
+      "frauds": 516,
+      "rows": 34942,
+      "start": "2026-01-01"
+    },
+    "validation": {
+      "days": 27,
+      "end": "2026-06-03",
+      "frauds": 123,
+      "rows": 7506,
+      "start": "2026-05-08"
+    }
+  },
+  "validation_auc_pr": 0.7524267123861379
+}

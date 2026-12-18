@@ -1,22 +1,5 @@
 {
-  "model_version": "v1",
-  "model_family": "RandomForest",
-  "model_parameters": {
-    "numTrees": 60,
-    "maxDepth": 8,
-    "maxBins": 64,
-    "seed": 20261217
-  },
-  "pipeline_hdfs_path": "/models/v1",
-  "threshold": 0.3635116735235565,
-  "threshold_selection": {
-    "method": "minimize C_fn*FN + C_fp*FP subject to validation recall >= 0.80",
-    "C_fn": 500.0,
-    "C_fp": 10.0,
-    "validation_recall": 0.943089430894309,
-    "validation_precision": 0.15104166666666666,
-    "validation_cost": 10020.0
-  },
+  "active_model": false,
   "features": [
     "montant",
     "log_montant",
@@ -45,64 +28,92 @@
     "segment_client",
     "ville"
   ],
+  "model_family": "RandomForest",
+  "model_parameters": {
+    "maxBins": 64,
+    "maxDepth": 8,
+    "numTrees": 60,
+    "seed": 20261217
+  },
+  "model_version": "v1",
+  "pipeline_hdfs_path": "/models/v1",
   "preprocessing": {
-    "numeric_imputer": "Imputer(strategy=median), fitted on train only",
-    "categorical_indexer": "StringIndexer(handleInvalid=keep)",
-    "one_hot_encoder": "OneHotEncoder(handleInvalid=keep, dropLast=false)",
     "assembler": "VectorAssembler(handleInvalid=keep)",
+    "categorical_indexer": "StringIndexer(handleInvalid=keep)",
+    "numeric_imputer": "Imputer(strategy=median), fitted on train only",
+    "one_hot_encoder": "OneHotEncoder(handleInvalid=keep, dropLast=false)",
     "scaler": "StandardScaler(withMean=false, withStd=true)"
   },
+  "role": "reference_with_generator_artifact",
+  "runtime": {
+    "master": "local[2]",
+    "spark": "3.5.3"
+  },
   "temporal_split": {
+    "test": {
+      "days": 27,
+      "end": "2026-06-30",
+      "frauds": 111,
+      "rows": 7552,
+      "start": "2026-06-04"
+    },
     "train": {
-      "start": "2026-01-01",
-      "end": "2026-05-07",
       "days": 127,
+      "end": "2026-05-07",
+      "frauds": 516,
       "rows": 34942,
-      "frauds": 516
+      "start": "2026-01-01"
     },
     "validation": {
-      "start": "2026-05-08",
+      "days": 27,
       "end": "2026-06-03",
-      "days": 27,
+      "frauds": 123,
       "rows": 7506,
-      "frauds": 123
-    },
-    "test": {
-      "start": "2026-06-04",
-      "end": "2026-06-30",
-      "days": 27,
-      "rows": 7552,
-      "frauds": 111
+      "start": "2026-05-08"
     }
   },
   "test_metrics": {
-    "threshold": 0.3635116735235565,
     "auc_pr": {
-      "estimate": 0.680929,
-      "bootstrap_95_ci": [0.6011002041531249, 0.7598307029881158]
+      "bootstrap_95_ci": [
+        0.6011002041531249,
+        0.7598307029881158
+      ],
+      "estimate": 0.680929
     },
-    "recall": {
-      "estimate": 0.918918918918919,
-      "bootstrap_95_ci": [0.8640776699029126, 0.9680851063829787]
-    },
-    "precision": {
-      "estimate": 0.13385826771653545,
-      "bootstrap_95_ci": [0.10956516556865466, 0.15947559764488897]
-    },
-    "f1": 0.2336769759450172,
+    "bootstrap_resamples": 1000,
+    "bootstrap_seed": 20261217,
+    "business_cost": 11100.0,
     "confusion_matrix": {
-      "tn": 6781,
-      "fp": 660,
       "fn": 9,
+      "fp": 660,
+      "tn": 6781,
       "tp": 102
     },
-    "business_cost": 11100.0,
-    "bootstrap_resamples": 1000,
-    "bootstrap_seed": 20261217
+    "f1": 0.2336769759450172,
+    "precision": {
+      "bootstrap_95_ci": [
+        0.10956516556865466,
+        0.15947559764488897
+      ],
+      "estimate": 0.13385826771653545
+    },
+    "recall": {
+      "bootstrap_95_ci": [
+        0.8640776699029126,
+        0.9680851063829787
+      ],
+      "estimate": 0.918918918918919
+    },
+    "threshold": 0.3635116735235565
   },
-  "training_code_git_hash": "0ba27ea54858e6d58ded5e038d684183bf021aa6",
-  "runtime": {
-    "spark": "3.5.3",
-    "master": "local[2]"
-  }
+  "threshold": 0.3635116735235565,
+  "threshold_selection": {
+    "C_fn": 500.0,
+    "C_fp": 10.0,
+    "method": "minimize C_fn*FN + C_fp*FP subject to validation recall >= 0.80",
+    "validation_cost": 10020.0,
+    "validation_precision": 0.15104166666666666,
+    "validation_recall": 0.943089430894309
+  },
+  "training_code_git_hash": "0ba27ea54858e6d58ded5e038d684183bf021aa6"
 }
