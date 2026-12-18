@@ -1,6 +1,6 @@
 # Hive on HBase results (Step 5c, item 4)
 
-Generated 2026-12-18 14:18 by `python hive/run_hbase_queries.py` against HBase `alertes` after a test-period replay (view `fraud_dw.alertes_v`, DDL in `hive/hbase_alertes.hql`).
+Generated 2026-12-18 14:24 by `python hive/run_hbase_queries.py` against HBase `alertes` after a test-period replay (view `fraud_dw.alertes_v`, DDL in `hive/hbase_alertes.hql`).
 
 ## `hbase_01_alerts_per_day.hql`
 
@@ -135,7 +135,7 @@ FROM fraud_dw.alertes_v;
 
 | alerts | min_ms | p50_ms | p95_ms | p99_ms | max_ms | lt_1s | s1_2 | s2_3 | s3_5 | ge_5s |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 706 | 615 | 1505 | 4112 | 5051 | 5220 | 99 | 437 | 87 | 74 | 9 |
+| 706 | 747 | 2096 | 3515 | 4098 | 4548 | 19 | 308 | 295 | 84 | 0 |
 
 ## Cross-check
 
