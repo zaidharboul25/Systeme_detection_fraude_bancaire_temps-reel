@@ -36,6 +36,7 @@ Measured via `docker stats --no-stream` across two real workloads:
 | `core` | 4 | **`1.24 – 1.60 GiB`** (`1,266 – 1,636 MiB`) | **`3.89 GiB`** (`3,980 MiB`) | HDFS storage & YARN Java MapReduce |
 | `stream` | 3 | **`1.38 GiB`** (`1,408 MiB`, up to `~2.4 GiB` w/ ML scoring) | **`3.88 GiB`** (`3,972 MiB`) | Kafka + HBase + Spark `local[2]` |
 | **`core` + `stream`** (`batch` stopped) | **7** | **`2.53 – 2.61 GiB`** (Bronze stream; `~3.5 – 4.2 GiB` w/ ML scoring) | **`7.77 GiB`** (`7,952 MiB`) | **Step 2 & Real-Time Demo** |
+| **`core` + `stream` + scoring job** (`fraud_scorer.py`, `local[2]`) | **7** | **`3.64 GiB`** (`3,723 MiB`) idle-streaming; **`~4.19 GiB`** (`4,294 MiB`) at peak under 50 msg/s (peaks: spark `1,475`, hbase `804`, kafka `534`, namenode `409`, datanode `401` MiB; resourcemanager/nodemanager at their idle `378`/`293` MiB) | **`7.77 GiB`** (`7,952 MiB`) | **Step 5b: Kafka scoring job** |
 | **`core` + `batch`** (`stream` stopped) | **6** | **`2.40 GiB`** (Pig YARN MR load)<br>**`2.52 GiB`** (Hive Tez Gold load) | **`5.89 GiB`** (`6,028 MiB`) | **Step 3: Pig Silver + Java MR + Hive Gold** |
 | **`core` + standalone `fraud-spark`** (Kafka/HBase stopped) | **5** | **`1.48 GiB`** after model tuning completed; Spark idle sample `7.6 MiB` | **`5.89 GiB`** (`6,028 MiB`) | Step 4 model tuning with Spark `3.5.3`, `local[2]`, 2 GiB container cap |
 | `all` (`core` + `stream` + `batch`) | 9 | **`3.23 – 3.95 GiB`** | **`9.77 GiB`** (`10,000 MiB`) | Full stack simultaneously (e.g. Hive-on-HBase) |

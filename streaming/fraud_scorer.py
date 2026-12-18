@@ -22,9 +22,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from kafka import KafkaProducer
 from pyspark.ml import PipelineModel
+from pyspark.ml.linalg import VectorUDT
 from pyspark.sql import SparkSession, functions as F, types as T
 
 from alert_codec import alert_cells, alert_key, live_key
+from fast_scoring import FastPipeline
 from feature_engine import (
     REJECT_REASONS,
     load_feature_names,
@@ -117,6 +119,11 @@ class Scorer:
         self.threshold = float(metadata["threshold"])
         self.high_threshold = float(metadata["high_severity_threshold"])
         self.model = PipelineModel.load(MODEL_PATH)  # loaded once, reused by every micro-batch
+        self.fast = FastPipeline(self.model)  # same fitted stages: preprocessing in Python, forest in Spark
+        self.vector_schema = T.StructType([
+            T.StructField("id_transaction", T.StringType()),
+            T.StructField(self.fast.forest.getFeaturesCol(), VectorUDT()),
+        ])
         self.producer = KafkaProducer(
             bootstrap_servers=[args.bootstrap],
             key_serializer=lambda k: k.encode("utf-8"),
@@ -125,10 +132,26 @@ class Scorer:
             linger_ms=0,
         )
         self.connection = None
-        self.numeric = None
         self._query_id = None
+        self.warm_up()
         print(f"[scorer] model={MODEL_PATH} features={len(self.feature_names)} threshold={self.threshold} "
               f"high_severity_threshold={self.high_threshold}", flush=True)
+
+    def warm_up(self):
+        """Run the model and the Parquet writer once on dummy rows so the first real batch is not a cold JVM/codegen."""
+        t0 = time.perf_counter()
+        base = {n: (0.0 if n in self.fast.medians else "warmup") for n in self.feature_names}
+        for i in range(3):
+            fake = [type("R", (), {"id_transaction": f"warmup-{i}-{j}", "features": base})() for j in range(20)]
+            self.timing = {}
+            self.score(fake)
+        scratch = f"{HDFS}/tmp/scorer_warmup"
+        row = ("w", "2026-01-01T00:00:00", "C0", "M0", "c", 1.0, "c", "v", "MA", "t", 0.1, 0.4, 0, "none", 0, 0, "2026-01-01", 0)
+        self.write_parquet([row], SCORED_SCHEMA, scratch)
+        jvm = self.spark._jvm
+        fs = jvm.org.apache.hadoop.fs.FileSystem.get(self.spark._jsc.hadoopConfiguration())
+        fs.delete(jvm.org.apache.hadoop.fs.Path(scratch), True)
+        print(f"[scorer] warm-up done in {round((time.perf_counter() - t0) * 1000)} ms", flush=True)
 
     # ---- HBase handles (reconnect on failure) ----
     def tables(self):
@@ -155,19 +178,10 @@ class Scorer:
         if not rows:
             return {}
         t = time.perf_counter()
-        first = rows[0].features
-        if self.numeric is None:
-            self.numeric = {n: not isinstance(first[n], str) for n in self.feature_names}
-        fields = [T.StructField("id_transaction", T.StringType())] + [
-            T.StructField(n, T.DoubleType() if self.numeric[n] else T.StringType()) for n in self.feature_names
-        ]
-        data = [
-            tuple([r.id_transaction] + [float(r.features[n]) if self.numeric[n] else r.features[n] for n in self.feature_names])
-            for r in rows
-        ]
-        frame = self.spark.createDataFrame(data, T.StructType(fields))
+        data = [(r.id_transaction, self.fast.vector(r.features)) for r in rows]
+        frame = self.spark.createDataFrame(self.spark.sparkContext.parallelize(data, 1), self.vector_schema)
         t_df = time.perf_counter()
-        out = self.model.transform(frame).select("id_transaction", "probability").collect()
+        out = self.fast.forest.transform(frame).select("id_transaction", "probability").collect()
         t_model = time.perf_counter()
         self.timing["df_ms"] = (t_df - t) * 1000
         self.timing["model_ms"] = (t_model - t_df) * 1000
@@ -286,7 +300,7 @@ class Scorer:
 
     def write_parquet(self, rows, schema, path):
         if rows:
-            (self.spark.createDataFrame(rows, schema).write.mode("overwrite")
+            (self.spark.createDataFrame(self.spark.sparkContext.parallelize(rows, 1), schema).write.mode("overwrite")
              .partitionBy("dt", "batch_id").parquet(path))
 
     def process_with_retries(self, batch_df, batch_id: int):

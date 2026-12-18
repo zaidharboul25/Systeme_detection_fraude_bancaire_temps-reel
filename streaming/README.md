@@ -15,6 +15,8 @@ Spark `3.5.3` Structured Streaming jobs executed inside `fraud-spark` (`--master
 5. `parity_check.py` / `score_parity.py`: replay of the test period vs `gold_client_features`, then `/models/v2` score parity.
 
 6. `fraud_scorer.py`: Kafka `transactions` -> validation + dedupe -> `feature_engine` with HBase `profils` -> `/models/v2` (threshold, high-severity threshold and feature list read from `/models/v2/metadata.json`) -> HBase `alertes` / `alertes_live` (`docs/alertes_schema.md`), Kafka `alertes`, Parquet `/datalake/gold/scored_transactions/dt=<payload day>/batch_id=<n>` and rejects in `/datalake/bronze/quarantine/dt=<ingest day>/batch_id=<n>` (`raw_value`, `rejection_reason`, `ingested_at`). Checkpoint `/checkpoints/scorer`.
+7. `fast_scoring.py`: reproduces the fitted `/models/v2` preprocessing stages (imputer, indexers, one-hot with `keep`, scaler) in Python and runs only the fitted forest through Spark; probabilities equal `PipelineModel.transform` exactly (max diff 0 on 7,552 rows, `equivalence_check.py`). Replaces the 11-stage `transform`, whose per-batch planning cost ~700 ms.
+8. Proof tools: `run_scorer.sh` (start/stop/kill9/log), `equivalence_check.py` (item 4), `noise_check.py` (item 5), `state_checksum.py` (item 6), `latency_report.py` (item 7), `log_summary.py`, `wait_idle.sh`, `ram_sampler.sh`.
 
 ## Commands
 
