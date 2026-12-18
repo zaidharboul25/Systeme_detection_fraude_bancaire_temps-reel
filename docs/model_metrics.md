@@ -56,3 +56,17 @@ Each threshold is selected on validation as the highest threshold meeting the ta
 | 0.85 | 0.479024 | test | 0.205607 | 0.792793 | 0.326531 | 56.67 | 340 | 14900 |
 | 0.80 | 0.543000 | validation | 0.320388 | 0.804878 | 0.458333 | 41.17 | 210 | 14100 |
 | 0.80 | 0.543000 | test | 0.306773 | 0.693694 | 0.425414 | 33.24 | 174 | 18740 |
+
+## Shuffled-Label Control (5 Seeds)
+
+Each run permutes training labels while preserving the exact training class counts, refits the selected RandomForest pipeline, and evaluates on the unchanged validation labels.
+
+| Shuffle seed | Validation AUC-PR |
+|---:|---:|
+| 20261217 | 0.009927 |
+| 20261218 | 0.010507 |
+| 20261219 | 0.009333 |
+| 20261220 | 0.010638 |
+| 20261221 | 0.009448 |
+
+Validation fraud rate: `0.016387`. Shuffled AUC-PR mean: `0.009971`; sample standard deviation: `0.000594`.
