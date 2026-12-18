@@ -1,6 +1,6 @@
-# `ml/` — Leak-Free Spark Fraud Model
+# `ml/` — Leak-Free Spark Fraud Model (`v2` Active)
 
-The model uses only the 25 features in `docs/features.md` plus raw Kafka `ville`. Labels are joined only for training/evaluation. Split dates, transformations, and categorical handling are specified in `docs/model_contract.md`.
+The active model (`/models/v2`) uses the 25 artifact-free features defined in `docs/model_contract.md` and `docs/features.md` (`is_merchant_cat_mismatch` removed, `categorie` kept). Labels are joined only for training/evaluation. Split dates, transformations, and dual operating thresholds (`threshold` and `high_severity_threshold`) are specified in `docs/model_contract.md`.
 
 ## Runtime
 
@@ -25,9 +25,11 @@ docker exec fraud-spark spark-submit --master 'local[2]' /workspace/ml/sanity.py
 # One final test evaluation, 1,000-resample CIs, and requested segment report
 docker exec fraud-spark spark-submit --master 'local[2]' /workspace/ml/evaluate.py
 
-# Publish /models/v1 and verify the 100-row test feature snapshot
+# Publish /models/v2 (demotes /models/v1, deletes /models/v1_noartifact) and verify 100-row smoke scoring
 docker exec fraud-spark spark-submit --master 'local[2]' /workspace/ml/save_model.py
+docker exec fraud-spark spark-submit --master 'local[2]' /workspace/ml/operating_points.py
+docker exec fraud-spark spark-submit --master 'local[2]' /workspace/ml/threshold.py --git-hash "$(git rev-parse HEAD)"
 docker exec fraud-spark spark-submit --master 'local[2]' /workspace/ml/score_smoke.py
 ```
 
-The split check can be run independently with `python ml/split_data.py`. Final metrics are in `docs/model_metrics.md`; exported metadata is in `ml/model_v1_metadata.json` and HDFS `/models/v1/metadata.json`.
+The split check can be run independently with `python ml/split_data.py`. Final metrics and limits are in `docs/model_metrics.md`; exported active metadata is in `ml/model_v2_metadata.json` and HDFS `/models/v2/metadata.json`.
