@@ -30,3 +30,14 @@ By requested segment, most misses: none of these (6 false negatives). By transac
 |---|---:|---:|---:|---:|---:|---|
 | LogisticRegression | 0.484472 | 0.282900 | 0.951220 | 0.113262 | 12160 | feasible |
 | RandomForest | 0.778976 | 0.363512 | 0.943089 | 0.151042 | 10020 | feasible |
+
+## Merchant Mismatch Ablation (Step 4b)
+
+All variants use the same chronological split, preprocessing pipeline, manual grid, validation AUC-PR selection, and validation cost threshold (`C_fn=500`, `C_fp=10`, recall ≥ 0.80). Test metrics use the same 1,000-resample bootstrap seed `20261217`.
+
+| Variant | Selected model | Validation AUC-PR | Threshold | Validation recall | Validation precision | Test AUC-PR (95% CI) | Test recall | Test precision | Test F1 | Test FP | Test cost |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| full (RandomForest) | RandomForest | 0.778976 | 0.363512 | 0.943089 | 0.151042 | 0.680929 [0.601100, 0.759831] | 0.918919 | 0.133858 | 0.233677 | 660 | 11100 |
+| no_mismatch | RandomForest | 0.752427 | 0.377159 | 0.934959 | 0.145570 | 0.616641 [0.527650, 0.697270] | 0.927928 | 0.128109 | 0.225137 | 701 | 11010 |
+| no_mismatch_no_categorie | RandomForest | 0.656790 | 0.290388 | 0.975610 | 0.099834 | 0.446435 [0.350651, 0.536901] | 0.954955 | 0.085900 | 0.157621 | 1128 | 13780 |
+

@@ -102,26 +102,28 @@ def select_range(joined, bounds):
     return joined.filter(F.to_date("event_ts").between(F.lit(low), F.lit(high)))
 
 
-def make_pipeline(classifier):
-    imputed = [f"{name}__imputed" for name in NUMERIC_FEATURES]
+def make_pipeline(classifier, numeric_features=None, categorical_features=None):
+    numeric_features = list(numeric_features or NUMERIC_FEATURES)
+    categorical_features = list(categorical_features or CATEGORICAL_FEATURES)
+    imputed = [f"{name}__imputed" for name in numeric_features]
     indexers = [
         StringIndexer(inputCol=name, outputCol=f"{name}__index", handleInvalid="keep")
-        for name in CATEGORICAL_FEATURES
+        for name in categorical_features
     ]
-    indexed = [f"{name}__index" for name in CATEGORICAL_FEATURES]
+    indexed = [f"{name}__index" for name in categorical_features]
     one_hot = OneHotEncoder(
         inputCols=indexed,
-        outputCols=[f"{name}__onehot" for name in CATEGORICAL_FEATURES],
+        outputCols=[f"{name}__onehot" for name in categorical_features],
         handleInvalid="keep",
         dropLast=False,
     )
     assembler = VectorAssembler(
-        inputCols=imputed + [f"{name}__onehot" for name in CATEGORICAL_FEATURES],
+        inputCols=imputed + [f"{name}__onehot" for name in categorical_features],
         outputCol="unscaledFeatures",
         handleInvalid="keep",
     )
     scaler = StandardScaler(inputCol="unscaledFeatures", outputCol="features", withMean=False, withStd=True)
-    imputer = Imputer(strategy="median", inputCols=NUMERIC_FEATURES, outputCols=imputed)
+    imputer = Imputer(strategy="median", inputCols=numeric_features, outputCols=imputed)
     return Pipeline(stages=[imputer, *indexers, one_hot, assembler, scaler, classifier])
 
 
