@@ -78,3 +78,14 @@ Each run permutes training labels while preserving the exact training class coun
 | 20261221 | 0.009448 |
 
 Validation fraud rate: `0.016387`. Shuffled AUC-PR mean: `0.009971`; sample standard deviation: `0.000594`.
+
+## Active Model `v2` Operating Points (Step 4c)
+
+Each threshold is selected on validation (`2026-05-08`–`2026-06-03`) as the highest threshold achieving the target validation recall, then evaluated unchanged on test (`2026-06-04`–`2026-06-30`, 7,552 rows, 111 frauds). Test recall and precision 95% confidence intervals use 1,000 percentile bootstrap resamples (seed `20261217`).
+
+| Target val recall | Threshold | Val Precision | Val Recall | Test Precision (95% CI) | Test Recall (95% CI) | Test F1 | Test Alerts / 1000 | Test FP | Test Cost |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.95 | 0.330371 | 0.128009 | 0.951220 | 0.114379 [0.092896, 0.135109] | 0.945946 [0.900744, 0.982620] | 0.204082 | 121.56 | 813 | 11130 |
+| 0.90 | 0.413553 | 0.159483 | 0.902439 | 0.141643 [0.115207, 0.167387] | 0.900901 [0.838983, 0.952838] | 0.244798 | 93.49 | 606 | 11560 |
+| 0.85 | 0.498258 | 0.226782 | 0.853659 | 0.195652 [0.157892, 0.233418] | 0.810811 [0.741906, 0.878505] | 0.315236 | 60.91 | 370 | 14200 |
+| 0.80 | 0.525252 | 0.259162 | 0.804878 | 0.231608 [0.186992, 0.276962] | 0.765766 [0.689647, 0.840718] | 0.355649 | 48.60 | 282 | 15820 |
