@@ -45,6 +45,7 @@ REJECTS_PATH = f"{HDFS}/datalake/bronze/quarantine"
 MARKER_ROW = b"_batch_marker"
 MARKER_CELL = b"stats:last_batch_id"
 MARKER_QUERY_CELL = b"stats:last_query_id"
+METRICS_CELL = b"stats:metrics"  # cumulative counters for the dashboard, written atomically with the marker
 
 FROZEN_FIELDS = (
     "id_transaction", "ts", "id_client", "id_commercant", "categorie", "montant", "canal", "ville", "pays", "type_carte",
@@ -199,7 +200,7 @@ class Scorer:
         if not records:
             return
         query_id = self.query_id()
-        marker = table.row(MARKER_ROW, columns=[MARKER_CELL, MARKER_QUERY_CELL])
+        marker = table.row(MARKER_ROW, columns=[MARKER_CELL, MARKER_QUERY_CELL, METRICS_CELL])
         if (marker and marker[MARKER_QUERY_CELL].decode() == query_id
                 and int.from_bytes(marker[MARKER_CELL], "big", signed=True) >= batch_id):
             print(json.dumps({"batch": batch_id, "skipped": "already committed", "rows": len(records)}), flush=True)
@@ -287,7 +288,8 @@ class Scorer:
             for client, state in new_states.items():
                 b.put(client.encode(), encode_state(state))
             b.put(MARKER_ROW, {MARKER_CELL: batch_id.to_bytes(8, "big", signed=True),
-                               MARKER_QUERY_CELL: query_id.encode()})
+                               MARKER_QUERY_CELL: query_id.encode(),
+                               METRICS_CELL: json.dumps(self.next_metrics(marker, query_id, records, feature_rows, alerts, rejects)).encode()})
         self.timing["hbase_put_state_ms"] = (time.perf_counter() - t0) * 1000
 
         counts = Counter(reason for _, reason in rejects)
@@ -297,6 +299,22 @@ class Scorer:
             "alerts": len(alerts), "batch_ms": round((time.perf_counter() - started) * 1000), "end_ms": int(time.time() * 1000),
             "t_ms": {k: round(v) for k, v in self.timing.items()},
         }), flush=True)
+
+    @staticmethod
+    def next_metrics(marker, query_id, records, feature_rows, alerts, rejects) -> dict:
+        prev = {}
+        if marker and marker[MARKER_QUERY_CELL].decode() == query_id and METRICS_CELL in marker:
+            prev = json.loads(marker[METRICS_CELL])
+        rej = dict(prev.get("rejects", {}))
+        for _, reason in rejects:
+            rej[reason] = rej.get(reason, 0) + 1
+        offsets = {str(k): v for k, v in prev.get("max_offset", {}).items()}
+        for rec in records:
+            part = str(int(rec["kafka_partition"]))
+            offsets[part] = max(offsets.get(part, -1), int(rec["kafka_offset"]))
+        return {"rows_in": prev.get("rows_in", 0) + len(records), "scored": prev.get("scored", 0) + len(feature_rows),
+                "alerts": prev.get("alerts", 0) + len(alerts), "rejects": rej, "max_offset": offsets,
+                "batches": prev.get("batches", 0) + 1, "updated_ms": int(time.time() * 1000)}
 
     def write_parquet(self, rows, schema, path):
         if rows:
@@ -351,7 +369,7 @@ def main() -> int:
     deduped = (parsed.filter(F.col("event_ts").isNotNull())
                .withWatermark("event_ts", args.dedupe_watermark)
                .dropDuplicatesWithinWatermark(["dedupe_id"]))
-    stream = deduped.unionByName(parsed.filter(F.col("event_ts").isNull())).select("raw_value", "kafka_ts_ms", "event_ts")
+    stream = deduped.unionByName(parsed.filter(F.col("event_ts").isNull())).select("raw_value", "kafka_ts_ms", "kafka_partition", "kafka_offset", "event_ts")
 
     query = (stream.writeStream
              .foreachBatch(scorer.process_with_retries)
