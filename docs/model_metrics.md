@@ -41,6 +41,12 @@ All variants use the same chronological split, preprocessing pipeline, manual gr
 | no_mismatch | RandomForest | 0.752427 | 0.377159 | 0.934959 | 0.145570 | 0.616641 [0.527650, 0.697270] | 0.927928 | 0.128109 | 0.225137 | 701 | 11010 |
 | no_mismatch_no_categorie | RandomForest | 0.656790 | 0.290388 | 0.975610 | 0.099834 | 0.446435 [0.350651, 0.536901] | 0.954955 | 0.085900 | 0.157621 | 1128 | 13780 |
 
+## Limits
+
+`is_merchant_cat_mismatch` is defined as transaction `categorie != categorie_commercant`. On the full dataset, mismatch=1 occurs in 282/750 frauds (37.6%) and 0/49,250 legitimate transactions (0.0%); every mismatch row is fraud. This is a generator artifact: fraud rows can receive a category inconsistent with the merchant, while legitimate rows do not. Its single-feature validation AUC-PR is 0.688123, so the tightened sanity gate flags it.
+
+Removing only `is_merchant_cat_mismatch` reduces test AUC-PR from 0.680929 to 0.616641 (drop 0.064288). Removing both mismatch and `categorie` reduces it to 0.446435 (drop 0.234494), which crosses the 0.15 decision threshold. The latter candidate is staged at HDFS `/tmp/fraud_v1_no_mismatch_no_categorie_candidate`. `/models/v1` and its threshold remain unchanged; publication of `/models/v1_noartifact` is pending the user's decision.
+
 
 ## Full Model Operating Points (Step 4b)
 
