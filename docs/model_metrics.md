@@ -120,8 +120,20 @@ At a `1.47%` base fraud rate, high recall inevitably generates false-positive re
 - **Primary `threshold = 0.413553115654`** (validation target `0.90`): emits **`93.49` alerts per 1,000 transactions** on test (`706` alerts across `7,552` transactions: `100` true frauds caught, `606` false positives, `11` missed frauds) at **`14.16%` precision** (`0.141643`, `95% CI [0.115207, 0.167387]` — roughly **1 true fraud per 7.1 alerts**) and **`90.09%` recall**.
 - **Stricter `high_severity_threshold = 0.525252099555`** (validation target `0.80`): emits **`48.60` alerts per 1,000 transactions** on test (`367` alerts: `85` true frauds caught, `282` false positives) — cutting alert volume by **`48.0%`** and boosting precision to **`23.16%`** (`0.231608`, `95% CI [0.186992, 0.276962]` — roughly **1 true fraud per 4.3 alerts**), at the cost of `76.58%` recall if used alone. Using `threshold` to trigger alerts and `high_severity_threshold` to prioritize critical alerts satisfies `Recall >= 0.80` without overwhelming human analysts.
 
-### (e) Shuffled-Label Control Below the Base Fraud Rate (Tie Handling in Spark `areaUnderPR`)
+### (e) Shuffled-Label Control Below the Base Fraud Rate (Unexplained)
 
-For a continuous, tie-free random score, theoretical expected AUC-PR equals the positive base rate (`0.016387` on validation). However, refitting the depth-8 `RandomForest` on randomly permuted training labels yields **`0.011210` (`0.684x` base rate)** on `v2` (and `0.009971 ± 0.000594`, `0.608x` base rate across 5 seeds on `v1`) — consistently **below** `0.016387`.
+Refitting the depth-8 `RandomForest` on randomly permuted training labels yields validation AUC-PR **`0.011210` (`0.684x` the `0.016387` base rate)** on `v2` (and `0.009971 ± 0.000594`, `0.608x`, across 5 seeds on `v1`) — consistently below the base rate.
 
-This downward offset is a numerical artifact of how Spark MLlib's `BinaryClassificationMetrics.areaUnderPR` handles **heavily tied discrete tree probabilities**: when training labels are pure noise, many validation rows land in identical leaf-probability buckets (`p_hat`), and Spark aggregates all tied rows at a single `(recall, precision)` vertex before integrating trapezoids (starting from the synthetic anchor `(recall=0.0, precision=1.0)`). When top-scoring tied buckets happen to contain zero validation frauds, precision drops immediately to `0.0` across that initial recall segment, depressing trapezoidal `areaUnderPR` below the analytical base rate. Crucially, the shuffled score remaining `< 1.0x` (and far below the `2.0x` upper leakage bound) confirms the preprocessing and temporal AS-OF join leak zero target information.
+A Spark tie-handling explanation was proposed and **tested and rejected** (`ml/ap_dump.py`, `ml/ap_compare.py`, `v2`, seed `20261217`, 7,506 validation rows, 123 frauds):
+
+| Check | Result |
+|---|---|
+| Distinct shuffled-model scores / rows | `7506 / 7506` — no ties at all |
+| Spark `areaUnderPR` (`BinaryClassificationEvaluator` / `BinaryClassificationMetrics`) | `0.011210` / `0.011210` |
+| sklearn `average_precision_score` on the same scores | `0.011829` (`0.722x`) — also below base rate |
+| sklearn trapezoidal PR area on the same scores | `0.010864` |
+| sklearn AP of a uniform random score, 200 draws | mean `0.017561`, std `0.002075`, min `0.012726` (`1.07x`) |
+
+Spark and sklearn agree, so the gap is not a Spark artifact. The shuffled score sits `2.76` std below uniform-random draws and under all 200 of them. This is a single `v2` refit and the cause is **not established**. It is unexplained.
+
+What it does and does not show: leakage would push the shuffled score *above* the base rate, and it is below, so this control gives no sign of leakage. The sanity gate (`0.5 <= ratio <= 2.0`) passes at `0.684x`. A below-chance score is itself odd and is left open rather than explained.
