@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Supervisor for streaming/fraud_scorer.py inside fraud-spark.
 # Restarts the job when it exits non-zero: at most MAX_RESTARTS in WINDOW_S seconds, BACKOFF_S between tries.
-# Usage: scripts/run_scorer.sh [extra fraud_scorer.py args]      (stop: kill the supervisor with SIGTERM/Ctrl-C)
+# Usage: scripts/run_scorer.sh [extra fraud_scorer.py args]      (stop: kill $(cat data/eval/logs/supervisor.pid))
 export MSYS_NO_PATHCONV=1
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MAX_RESTARTS="${MAX_RESTARTS:-5}"; WINDOW_S="${WINDOW_S:-600}"; BACKOFF_S="${BACKOFF_S:-3}"
 SUP_LOG="$ROOT/data/eval/logs/supervisor.log"; JOB_LOG=/workspace/data/eval/logs/scorer.log
 mkdir -p "$ROOT/data/eval/logs"
+echo $$ > "$ROOT/data/eval/logs/supervisor.pid"
 
 log() { echo "$(date '+%F %T') [supervisor] $*" | tee -a "$SUP_LOG"; }
 reason() {
