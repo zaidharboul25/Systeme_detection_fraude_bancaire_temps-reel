@@ -197,8 +197,9 @@ def injected_detected(conn: Hbase, injected: list[dict[str, str]] | None = None)
     table = conn.table(ALERT_TABLE)
     hit = 0
     for client, ids in by_client.items():
-        found = {dict(c)[b"tx:id_transaction"].decode() for _, c in
-                 table.scan(row_prefix=f"{client}#".encode(), columns=[b"tx:id_transaction"], limit=500)}
+        found = {cells[b"tx:id_transaction"].decode() for _, cells in
+                 table.scan(row_prefix=f"{client}#".encode(), columns=[b"tx:id_transaction"], limit=500)
+                 if b"tx:id_transaction" in cells}
         hit += len(ids & found)
     return hit, len(injected)
 

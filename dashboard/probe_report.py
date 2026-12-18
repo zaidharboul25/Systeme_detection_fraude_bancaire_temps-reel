@@ -1,4 +1,4 @@
-"""t_visible - t0 for the injected frauds (t0 = Kafka record timestamp from injected_fraud_ids.csv)."""
+"""Report injected-fraud visibility latency from the dashboard data and browser probes."""
 
 import csv
 import sys
@@ -10,39 +10,44 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data  # noqa: E402
 
 EVAL = Path(__file__).resolve().parents[1] / "data" / "eval"
-t0 = {r["id_transaction"]: int(r["kafka_ts_ms"]) for r in csv.DictReader((EVAL / "injected_fraud_ids.csv").open(encoding="utf-8"))}
-seen = list(csv.DictReader((EVAL / "probe_seen.csv").open(encoding="utf-8")))
-
-
-def stats(name, values):
-    v = np.array(values, dtype=float)
-    if not len(v):
-        print(f"{name:42s} n=0")
-        return None
-    print(f"{name:42s} n={len(v):3d} median={np.median(v):6.0f} p95={np.percentile(v, 95):6.0f} p99={np.percentile(v, 99):6.0f} max={v.max():6.0f} ms")
-    return np.percentile(v, 95), v.max()
-
+t0 = {r["id_transaction"]: int(r["kafka_ts_ms"])
+      for r in csv.DictReader((EVAL / "injected_fraud_ids.csv").open(encoding="utf-8"))}
+data_seen = list(csv.DictReader((EVAL / "probe_seen.csv").open(encoding="utf-8")))
+browser_seen = list(csv.DictReader((EVAL / "probe_browser.csv").open(encoding="utf-8")))
 
 conn = data.connect()
-alerts = {i: data.decode_alert(dict(c)) for i, c in
-          ((dict(c)[b"tx:id_transaction"].decode(), c) for _, c in conn.table("alertes").scan(columns=[b"tx", b"score"]))}
-print(f"injected frauds={len(t0)} alerted by the model={sum(1 for i in t0 if i in alerts)}")
-high = {r["id_transaction"]: int(r["t_visible_ms"]) for r in seen if r["view"] == "high"}
-allv = {r["id_transaction"]: int(r["t_visible_ms"]) for r in seen if r["view"] == "all"}
-stats("t1 - t0 (scorer, injected alerts)", [alerts[i]["scored_at_ms"] - t0[i] for i in t0 if i in alerts])
-res_high = stats("t_visible - t0, default view (high)", [high[i] - t0[i] for i in t0 if i in high])
-res_all = stats("t_visible - t0, all-severities view", [allv[i] - t0[i] for i in t0 if i in allv])
-inj_alert_sev = {i: alerts[i]["severity"] for i in t0 if i in alerts}
-print(f"injected alerts by severity: high={sum(1 for s in inj_alert_sev.values() if s == 'high')} alert={sum(1 for s in inj_alert_sev.values() if s == 'alert')};"
-      f" never shown in the {'all' if res_all else ''} view: {[i for i in inj_alert_sev if i not in allv]}")
-stats("t_visible - t1 (poll wait only), all view", [allv[i] - alerts[i]["scored_at_ms"] for i in t0 if i in allv and i in alerts])
-bpath = EVAL / "probe_browser.csv"
-if bpath.exists():
-    browser = {r["id_transaction"]: int(r["t_visible_ms"]) for r in csv.DictReader(bpath.open(encoding="utf-8"))}
-    # browser sees only the newest high alert of each refresh: compare with the probe on the same ids
-    common = [i for i in browser if i in high]
-    stats("browser DOM - probe (same ids, high view)", [browser[i] - high[i] for i in common])
-    inj_b = [i for i in t0 if i in browser]
-    stats("browser DOM - t0 (injected seen as newest)", [browser[i] - t0[i] for i in inj_b])
-ok = res_high and res_high[0] < 5000
-print("J4 display (p95 < 5000 ms, default view):", "PASS" if ok else "FAIL", "| max reported above")
+alerts = {}
+for _, cells in conn.table("alertes").scan(columns=[b"tx:id_transaction", b"score:severity", b"score:scored_at_ms"]):
+    if b"tx:id_transaction" in cells:
+        row = data.decode_alert(cells)
+        alerts[row["id_transaction"]] = row
+
+
+def stats(values):
+    if not values:
+        return "n=0"
+    values = np.asarray(values, dtype=float)
+    return (f"n={len(values):3d} median={np.median(values):6.0f} "
+            f"p95={np.percentile(values, 95):6.0f} p99={np.percentile(values, 99):6.0f} "
+            f"max={np.max(values):6.0f} ms")
+
+
+print(f"injected frauds={len(t0)} alerted by model={sum(i in alerts for i in t0)}")
+scorer = [alerts[i]["scored_at_ms"] - t0[i] for i in t0 if i in alerts]
+print("t1 - t0 (HBase put, alerted injected frauds):", stats(scorer))
+for view in ("high", "all"):
+    data_time = {r["id_transaction"]: int(r["t_visible_ms"]) for r in data_seen if r["view"] == view}
+    browser_time = {r["id_transaction"]: int(r["t_visible_ms"]) for r in browser_seen if r["view"] == view}
+    data_values = [data_time[i] - t0[i] for i in t0 if i in data_time]
+    browser_values = [browser_time[i] - t0[i] for i in t0 if i in browser_time]
+    print(f"view={view:4s} data.py: {stats(data_values)} | browser DOM newest: {stats(browser_values)}")
+    common = set(data_time) & set(browser_time) & set(t0)
+    print(f"  browser-data same-id delta: {stats([browser_time[i] - data_time[i] for i in common])}")
+
+high_values = [int(r["t_visible_ms"]) - t0[r["id_transaction"]]
+               for r in browser_seen if r["view"] == "high" and r["id_transaction"] in t0]
+p95 = np.percentile(high_values, 95) if high_values else float("inf")
+print("J4 browser display (default high view, p95 < 5000 ms):", "PASS" if p95 < 5000 else "FAIL",
+      "| max reported above")
+if p95 >= 5000:
+    raise SystemExit(2)
