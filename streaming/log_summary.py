@@ -26,6 +26,6 @@ for line in open(path, encoding="utf-8", errors="replace"):
 print(f"batches={len(batch_ms)} skipped_as_committed={skipped} failed_attempts={failed} rows_seen_by_foreachBatch={rows} scored={scored} alerts={alerts}")
 print("rejects:", {k: v for k, v in rejects.items()})
 if batch_ms:
-    q = statistics.quantiles(batch_ms, n=20)
+    q = statistics.quantiles(batch_ms, n=20) if len(batch_ms) > 1 else [batch_ms[0]] * 19
     print(f"batch_ms median={statistics.median(batch_ms)} p95={q[18]:.0f} max={max(batch_ms)}")
     print("mean ms per step:", {k: round(sum(v) / len(v)) for k, v in steps.items()})
