@@ -28,6 +28,43 @@
     "segment_client",
     "ville"
   ],
+  "high_severity_test_metrics": {
+    "alerts_per_1000": 48.59639830508475,
+    "auc_pr": {
+      "bootstrap_95_ci": [
+        0.5276503204778861,
+        0.6972695918570236
+      ],
+      "estimate": 0.6166408948612029
+    },
+    "bootstrap_resamples": 1000,
+    "bootstrap_seed": 20261217,
+    "business_cost": 15820.0,
+    "confusion_matrix": {
+      "fn": 26,
+      "fp": 282,
+      "tn": 7159,
+      "tp": 85
+    },
+    "f1": 0.35564853556485354,
+    "precision": {
+      "bootstrap_95_ci": [
+        0.18699186991869918,
+        0.27696197246211507
+      ],
+      "estimate": 0.23160762942779292
+    },
+    "recall": {
+      "bootstrap_95_ci": [
+        0.6896468028121862,
+        0.8407183028699032
+      ],
+      "estimate": 0.7657657657657657
+    },
+    "threshold": 0.525252099555059,
+    "validation_target_recall": 0.8
+  },
+  "high_severity_threshold": 0.525252099555059,
   "model_family": "RandomForest",
   "model_parameters": {
     "maxBins": 64,
@@ -76,5 +113,66 @@
       "start": "2026-05-08"
     }
   },
+  "test_metrics": {
+    "alerts_per_1000": 93.48516949152543,
+    "auc_pr": {
+      "bootstrap_95_ci": [
+        0.5276503204778861,
+        0.6972695918570236
+      ],
+      "estimate": 0.6166408948612029
+    },
+    "bootstrap_resamples": 1000,
+    "bootstrap_seed": 20261217,
+    "business_cost": 11560.0,
+    "confusion_matrix": {
+      "fn": 11,
+      "fp": 606,
+      "tn": 6835,
+      "tp": 100
+    },
+    "f1": 0.24479804161566707,
+    "precision": {
+      "bootstrap_95_ci": [
+        0.11520738892001561,
+        0.1673869853322643
+      ],
+      "estimate": 0.141643059490085
+    },
+    "recall": {
+      "bootstrap_95_ci": [
+        0.8389830508474576,
+        0.9528375589622642
+      ],
+      "estimate": 0.9009009009009009
+    },
+    "threshold": 0.41355311565431485,
+    "validation_target_recall": 0.9
+  },
+  "threshold": 0.41355311565431485,
+  "threshold_selection": {
+    "C_fn": 500.0,
+    "C_fp": 10.0,
+    "high_severity": {
+      "threshold": 0.525252099555059,
+      "validation_alerts_per_1000": 50.89261923794298,
+      "validation_cost": 14830.0,
+      "validation_f1": 0.3920792079207921,
+      "validation_precision": 0.2591623036649215,
+      "validation_recall": 0.8048780487804879,
+      "validation_target_recall": 0.8
+    },
+    "method": "highest validation threshold meeting target validation recall (chosen at 0.90 to absorb validation->test temporal shrinkage; 0.80 used for high_severity_threshold)",
+    "primary": {
+      "threshold": 0.41355311565431485,
+      "validation_alerts_per_1000": 92.72581934452438,
+      "validation_cost": 11850.0,
+      "validation_f1": 0.2710622710622711,
+      "validation_precision": 0.15948275862068967,
+      "validation_recall": 0.9024390243902439,
+      "validation_target_recall": 0.9
+    }
+  },
+  "training_code_git_hash": "3fdcc19e4eb3a7f96afb469ab7b334b5ad1eb155",
   "validation_auc_pr": 0.7524267123861379
 }
