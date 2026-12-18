@@ -1,0 +1,8 @@
+# Host-side dashboard dependencies (single place for pins; installed on the host, not in a container)
+streamlit==1.57.0
+happybase==1.3.0
+pyhive==0.7.0
+pure-sasl==0.6.2
+thrift==0.20.0
+thrift-sasl==0.4.3
+pandas==3.0.2
