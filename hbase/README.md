@@ -5,9 +5,9 @@ HBase table creation scripts and Python `happybase` (Thrift port `9090`) client 
 ## Commands
 
 ```bash
-# Create 'alertes' and 'profils' tables in HBase
-bash hbase/init_hbase.sh
+# Create the pre-split 'profils' table (--recreate drops it first)
+bash hbase/init_profils.sh
 
-# Seed initial client profiles from reference / historical data
-python hbase/seed_profiles.py
+# Build profils from silver history up to the cutoff (default 2026-06-03)
+docker exec fraud-spark spark-submit --master 'local[2]' /workspace/hbase/bootstrap_profiles.py
 ```

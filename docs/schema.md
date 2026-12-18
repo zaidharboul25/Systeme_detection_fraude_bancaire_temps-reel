@@ -144,7 +144,7 @@ All HDFS paths reside under `hdfs://namenode:9000`:
    - **Column Families**:
      - `tx`: `id_transaction`, `ts`, `id_client`, `id_commercant`, `categorie`, `montant`, `canal`, `ville`, `pays`, `type_carte`
      - `score`: `fraud_probability`, `threshold`, `kafka_ts_ms`, `scored_at_ms`, `scored_at`, `latency_ms`
-2. **Table `profils`**:
+2. **Table `profils`** (authoritative cell layout: `docs/profils_schema.md`):
    - **RowKey**: `<id_client>` (e.g. `C003093`)
    - **Column Families**:
      - `ref`: `ville`, `segment`, `date_inscription`, `age`

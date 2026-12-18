@@ -10,6 +10,8 @@ All behavioural and contextual features used by `/models/v2` obey three strict i
 
 ## 1. HBase `profils` State Layout Used at Streaming Time
 
+> **Authoritative layout: `docs/profils_schema.md`** (cents/double encodings and cell names differ from the sketch below).
+
 RowKey: `<id_client>` (e.g. `C003093`)
 
 - **`ref` column family** (seeded from `clients.csv`):

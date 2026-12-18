@@ -11,11 +11,19 @@ Spark `3.5.3` Structured Streaming jobs executed inside `fraud-spark` (`--master
 3. `fraud_scorer.py` *(upcoming step)*:
    - Validates JSON, deduplicates with `dropDuplicatesWithinWatermark`, scores with `/models/fraud_model`, writes alerts to Kafka `alertes` + HBase `alertes`, and records `t1` (`score:scored_at_ms`) right after the HBase `put` commit (`latency_ms = t1 - t0 < 5000 ms`).
 
+4. `feature_engine.py` / `profile_codec.py` / `profile_io.py`: pure sequential feature engine, HBase `profils` codec, Spark/HBase glue (`docs/profils_schema.md`).
+5. `parity_check.py` / `score_parity.py`: replay of the test period vs `gold_client_features`, then `/models/v2` score parity.
+
 ## Commands
 
 ```bash
 # Start Bronze ingestion stream (2-second micro-batches, checkpointed on HDFS)
 docker exec fraud-spark spark-submit --master local[2] /workspace/streaming/bronze_writer.py
+
+# Feature parity (restores profils afterwards), then score parity; unit tests run on the host
+docker exec fraud-spark spark-submit --master 'local[2]' /workspace/streaming/parity_check.py
+docker exec fraud-spark spark-submit --master 'local[2]' /workspace/streaming/score_parity.py
+python -m unittest discover -s tests
 
 # Verify Bronze offset continuity & zero duplicates/losses after restart
 docker exec fraud-spark spark-submit --master local[2] /workspace/streaming/verify_bronze_offsets.py
