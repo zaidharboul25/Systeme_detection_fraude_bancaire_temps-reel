@@ -25,3 +25,11 @@ python generator/replay.py --source both --rate 150 --limit 2000 --fraud-burst 2
 # Test period only (7,552 rows) at 500 msg/s; reset the scoring state first with bash hbase/reset_state.sh
 python generator/replay.py --source clean --from-date 2026-06-04 --to-date 2026-06-30 --rate 500
 ```
+
+## Demo noise mode
+
+`--noise-rate R --noise-seed S` (default seed 7): R% of clean rows in the `--from-date/--to-date` window get exactly one defect — `duplicate` (same payload re-sent 3–9 messages later), `truncated_json`, `missing_field` (ville), `negative_amount`, `invalid_ts`. `is_fraud` is never sent. The list is written to `data/eval/noise_injected.csv` (`id_transaction, defect, id_client, stream_index`). Proof: `streaming/noise_proof.py`.
+
+```bash
+python generator/replay.py --source clean --from-date 2026-06-04 --to-date 2026-06-30 --rate 300 --noise-rate 5
+```
