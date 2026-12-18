@@ -25,7 +25,8 @@ done
 docker exec fraud-namenode hdfs dfs -chmod -R 777 /checkpoints/scorer
 
 for table in alertes alertes_live profils; do
-  if echo "exists '$table'" | docker exec -i fraud-hbase "$HBASE_SHELL" shell -n 2>&1 | grep -q "does exist"; then
+  found=$(echo "exists '$table'" | docker exec -i fraud-hbase "$HBASE_SHELL" shell -n 2>&1 || true)
+  if [[ "$found" == *"does exist"* ]]; then
     echo "[reset] HBase: truncate $table"
     echo "truncate_preserve '$table'" | docker exec -i fraud-hbase "$HBASE_SHELL" shell -n >/dev/null
   else
@@ -34,8 +35,9 @@ for table in alertes alertes_live profils; do
 done
 
 echo "[reset] Kafka end offsets -> data/eval/scorer_start_offsets.json"
-mkdir -p "$ROOT/data/eval"
-python - "$ROOT/data/eval/scorer_start_offsets.json" <<'PY'
+cd "$ROOT"
+mkdir -p data/eval
+python - data/eval/scorer_start_offsets.json <<'PY'
 import json, subprocess, sys
 out = {}
 for topic in ("transactions", "alertes"):

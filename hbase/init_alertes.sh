@@ -7,7 +7,9 @@ SHELL_BIN=/opt/hbase/bin/hbase
 
 create_if_missing() {
   local table="$1" ddl="$2"
-  if echo "exists '$table'" | docker exec -i fraud-hbase "$SHELL_BIN" shell -n 2>&1 | grep -q "does exist"; then
+  local found
+  found=$(echo "exists '$table'" | docker exec -i fraud-hbase "$SHELL_BIN" shell -n 2>&1 || true)
+  if [[ "$found" == *"does exist"* ]]; then
     echo "[init_alertes] '$table' already exists, left unchanged."
   else
     echo "$ddl" | docker exec -i fraud-hbase "$SHELL_BIN" shell -n 2>&1 | grep -E "Created|ERROR"
