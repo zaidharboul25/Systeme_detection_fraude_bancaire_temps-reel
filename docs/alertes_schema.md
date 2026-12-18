@@ -37,3 +37,11 @@ An alert is a scored transaction with `proba >= threshold`, where `threshold` an
 ## Kafka topic `alertes`
 
 Unchanged contract from `docs/schema.md` §3: JSON with the payload fields plus `scored_at`, `fraud_probability`, `threshold`, `is_alert` (always `1`), key `id_client`.
+
+## Hive on HBase (`hive/hbase_alertes.hql`)
+
+`fraud_dw.alertes_hbase` is an external table (`HBaseStorageHandler`) over `alertes`; `fraud_dw.alertes_v` is the view to query. Mapping: `:key` as `rowkey STRING`; numeric cells (`montant_cents`, `proba`, `threshold`, `kafka_ts_ms`, `scored_at_ms`, `latency_ms`) as `BIGINT`/`DOUBLE` with `#b` (big-endian binary, what `alert_codec.py` writes); text cells as `STRING`. Without `#b`, Hive would read the 8 raw bytes as text and return garbage or NULL.
+
+The view splits `rowkey` into `id_client`, `reversed_ts` (BIGINT), `id_transaction`, derives `payload_ts` as `from_unixtime((9999999999999 - reversed_ts) / 1000)` (the session timezone is UTC in `fraud-hive`), `day` from `tx:ts`, and `montant_mad = montant_cents / 100` as `DECIMAL(12,2)`.
+
+**Fixed-width comparison trap.** `reversed_ts` in the row key is a zero-padded 13-digit string, so string order equals numeric order, and a larger value means an *older* transaction. This only holds while the width is fixed (an unpadded or shorter value would sort wrongly as a string); in the view it is cast to `BIGINT` (13 digits do not fit `INT`, which silently overflows to NULL), so compare it as a number, never against a hand-written string such as `'999999'`. Filters on `rowkey`/`id_client` are pushed down to HBase as a range scan only when they are constants on the key prefix (e.g. `rowkey >= 'C000002#' AND rowkey < 'C000002$'`); a predicate on `reversed_ts` or any other cell (`day`, `severity`) is a full table scan.
