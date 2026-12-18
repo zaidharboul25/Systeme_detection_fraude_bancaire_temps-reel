@@ -240,18 +240,22 @@ services:
       IS_RESUME: "false"
       HADOOP_HEAPSIZE: 512
       HIVE_AUX_JARS_PATH: /opt/hive/auxlib
+      HIVESERVER2_PID_DIR: /tmp/hs2pid  # tmpfs below: no stale pid after a restart
       SERVICE_OPTS: >-
         -Xmx640m
         -Dhive.metastore.warehouse.dir=hdfs://namenode:9000/user/hive/warehouse
         -Dfs.defaultFS=hdfs://namenode:9000
         -Ddfs.client.use.datanode.hostname=true
         -Dhive.exec.scratchdir=hdfs://namenode:9000/tmp/hive
+        -Djavax.jdo.option.ConnectionURL=jdbc:derby:;databaseName=/workspace/data/hive_metastore_db;create=true
         -Dhbase.zookeeper.quorum=hbase
         -Dhbase.zookeeper.property.clientPort=2181
         -Dhive.aux.jars.path=file:///opt/hive/auxlib/hbase-shaded-mapreduce-2.5.8-hadoop3.jar,file:///opt/hive/auxlib/audience-annotations-0.13.0.jar,file:///opt/hive/auxlib/htrace-core4-4.1.0-incubating.jar,file:///opt/hive/auxlib/opentelemetry-api-1.15.0.jar,file:///opt/hive/auxlib/opentelemetry-context-1.15.0.jar,file:///opt/hive/auxlib/opentelemetry-semconv-1.15.0-alpha.jar
     ports:
       - "10000:10000"
       - "10002:10002"
+    tmpfs:
+      - /tmp/hs2pid:mode=1777
     volumes:
       - hive_metastore:/opt/hive/data
       - ..:/workspace

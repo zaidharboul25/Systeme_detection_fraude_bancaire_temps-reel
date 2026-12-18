@@ -11,9 +11,24 @@ Measured on the 7,552-row test period (06-04..06-30), clean source, state reset 
 
 (Mean batch = mean of `batch_ms` over the run; the median/p95/max of `batch_ms` are in the run logs: 150 msg/s has p95 2748 ms and max 3594 ms, i.e. batches no longer fit the 1 s trigger and rows queue.)
 
-## Max demo rate: **100 msg/s**
+## Max measured rate and demo rate
 
-It is the highest tested rate with p95 < 3000 ms (2590 ms scored rows, 2470 ms alerts). The margin is about 400 ms, and 150 msg/s breaks it, so the knee lies between 100 and 150 msg/s. The demo uses 100 msg/s as the ceiling; below it, p95 stays between 2.3 and 2.8 s.
+- **Highest rate with p95 < 3000 ms: 100 msg/s** (2590 ms scored rows, 2470 ms alerts); 150 msg/s breaks it.
+- **Demo rate: 50 msg/s.**
+  - *p95 margin*: 2357 ms at 50 msg/s leaves about 640 ms below the 3000 ms bound, against about 410 ms at 100 msg/s; one run per rate, so a margin that thin is not safe on a loaded laptop.
+  - *Readability*: 50 msg/s gives about 4.7 alerts/s (706 alerts in 151 s), a feed a person can follow; 100 msg/s doubles it to about 9.4 alerts/s.
+  - *Tail*: at 50 msg/s the slowest rows are only cold-start rows (below); 100 msg/s adds 400 ms of p95 and reaches the 150 msg/s knee sooner under any extra load (Hive queries, dashboard polling).
+
+## Tail diagnosis (rows with t1-t0 > 4000 ms)
+
+Two more runs (25 and 50 msg/s, state reset each time, per-batch timeline in `data/eval/logs/scorer_tail_<rate>.log`, `streaming/tail_diag.py`):
+
+| Rate | Rows > 4 s | Which batch | What it was doing |
+|---:|---:|---|---|
+| 25 | 26 / 7,552 | all in batch 2 (70 rows, 2342 ms, `read_ms` 1614) | second batch after the very first data; batch 1 had taken 2538 ms |
+| 50 | 18 / 7,552 | all in batch 2 (137 rows, 2074 ms, `parquet_ms` 692, `hbase_put_alerts_ms` 122) | same: rows that arrived during the 2476 ms batch 1 wait for batch 2 |
+
+**Verdict: cold start, not periodic and not random.** After batch 2 no row exceeds 4 s, and no later batch exceeds 2.7 s except the last one (tiny, idle). No HBase flush, Parquet commit or GC pattern shows up as repeating slow batches. The first batch costs about 2.5 s against a 1.0-1.1 s median, so about 1.4 s extra, below the 1.5 s threshold set for a fix; it only affects the first 5 seconds after the first message. The demo script therefore starts the replay a few seconds before the audience looks at the feed.
 
 ## Notes
 

@@ -294,7 +294,7 @@ class Scorer:
         print(json.dumps({
             "batch": batch_id, "rows": len(records), "scored": len(feature_rows),
             "rejects": {reason: counts.get(reason, 0) for reason in REJECT_REASONS},
-            "alerts": len(alerts), "batch_ms": round((time.perf_counter() - started) * 1000),
+            "alerts": len(alerts), "batch_ms": round((time.perf_counter() - started) * 1000), "end_ms": int(time.time() * 1000),
             "t_ms": {k: round(v) for k, v in self.timing.items()},
         }), flush=True)
 
