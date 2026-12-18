@@ -13,7 +13,7 @@ Real-Time Bank Fraud Detection Pipeline (EMSI — Big Data & AI): local end-to-e
 | Apache HBase (Standalone + Thrift) | `2.5.8-hadoop3` (`fraud-hbase:2.5.8-hadoop3` on `eclipse-temurin:11-jre-jammy`) | Built for Hadoop 3.3.x; runs Thrift1 (`9090`) for Python `happybase==1.2.0` and exposes embedded ZooKeeper (`hbase:2181`) for Hive `HBaseStorageHandler`. |
 | Apache Hive | `4.0.0` (`fraud-hive:4.0.0-hbase2.5.8` from `apache/hive:4.0.0`) | Official Hive 4.0.0 built against Hadoop `3.3.6` and HBase `2.5.8`, augmented with HBase `2.5.8` `hbase mapredcp` shaded aux JARs for `HBaseStorageHandler`. |
 | Apache Pig | `0.17.0` (`fraud-pig:0.17.0-hadoop3.3.6` on `apache/hadoop:3.3.6`) | Stable Pig release running batch cleaning jobs on Hadoop 3.3.6 HDFS/YARN. |
-| Python (Host Tooling) | `3.11` / `3.12` | Host scripts (`generator/replay.py`, `dashboard/app.py`, `docs/profile_data.py`) using `kafka-python-ng==2.2.3`, `happybase==1.2.0`, `streamlit`, `pandas`. |
+| Python (Host Tooling) | `3.11` / `3.12` | Host scripts (`generator/replay.py`, `dashboard/app.py`, `docs/profile_data.py`) using `kafka-python-ng==2.2.3`, `happybase==1.2.0`, `matplotlib==3.10.9`, `streamlit`, `pandas`. |
 
 ## Repository Layout
 

@@ -41,3 +41,18 @@ All variants use the same chronological split, preprocessing pipeline, manual gr
 | no_mismatch | RandomForest | 0.752427 | 0.377159 | 0.934959 | 0.145570 | 0.616641 [0.527650, 0.697270] | 0.927928 | 0.128109 | 0.225137 | 701 | 11010 |
 | no_mismatch_no_categorie | RandomForest | 0.656790 | 0.290388 | 0.975610 | 0.099834 | 0.446435 [0.350651, 0.536901] | 0.954955 | 0.085900 | 0.157621 | 1128 | 13780 |
 
+
+## Full Model Operating Points (Step 4b)
+
+Each threshold is selected on validation as the highest threshold meeting the target recall, then evaluated unchanged on test. `alerts/1000` counts all alerts per 1,000 transactions.
+
+| Target validation recall | Threshold | Split | Precision | Recall | F1 | Alerts / 1000 | FP | Cost |
+|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| 0.95 | 0.338587 | validation | 0.135417 | 0.951220 | 0.237082 | 115.11 | 747 | 10470 |
+| 0.95 | 0.338587 | test | 0.119351 | 0.927928 | 0.211499 | 114.27 | 760 | 11600 |
+| 0.90 | 0.410600 | validation | 0.176190 | 0.902439 | 0.294821 | 83.93 | 519 | 11190 |
+| 0.90 | 0.410600 | test | 0.156452 | 0.873874 | 0.265390 | 82.10 | 523 | 12230 |
+| 0.85 | 0.479024 | validation | 0.231278 | 0.853659 | 0.363951 | 60.48 | 349 | 12490 |
+| 0.85 | 0.479024 | test | 0.205607 | 0.792793 | 0.326531 | 56.67 | 340 | 14900 |
+| 0.80 | 0.543000 | validation | 0.320388 | 0.804878 | 0.458333 | 41.17 | 210 | 14100 |
+| 0.80 | 0.543000 | test | 0.306773 | 0.693694 | 0.425414 | 33.24 | 174 | 18740 |
