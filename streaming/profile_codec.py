@@ -1,6 +1,6 @@
 """Pure encode/decode between engine state dicts and HBase `profils` cells (see docs/profils_schema.md).
 
-All numbers are fixed-width big-endian signed integers; amounts are cents.
+Fixed-width big-endian numbers; amounts are integer cents except the running Hive-compatible double sum.
 """
 
 from __future__ import annotations
@@ -14,11 +14,12 @@ _ENTRY = struct.Struct(f">q{CITY_WIDTH}s")
 _Q = struct.Struct(">q")
 _LAST5 = struct.Struct(">5q")
 _AGE = struct.Struct(">i")
+_D = struct.Struct(">d")
 
 REF_COLUMNS = (b"ref:ville", b"ref:segment", b"ref:date_inscription", b"ref:age")
 STATS_COLUMNS = (
     b"stats:tx_count",
-    b"stats:total_cents",
+    b"stats:total_montant",
     b"stats:last_ts",
     b"stats:last_ville",
     b"stats:last5_cents",
@@ -51,7 +52,7 @@ def encode_stats(state: dict) -> dict:
     recent = state["recent"][-RECENT_CAP:]
     return {
         b"stats:tx_count": _Q.pack(state["tx_count"]),
-        b"stats:total_cents": _Q.pack(state["total_cents"]),
+        b"stats:total_montant": _D.pack(state["total_montant"]),
         b"stats:last_ts": _Q.pack(state["last_ts"]),
         b"stats:last_ville": _city(state["last_ville"]),
         b"stats:last5_cents": _LAST5.pack(*([0] * (5 - len(last5)) + list(last5))),
@@ -81,7 +82,7 @@ def decode_state(cells: dict) -> dict:
         return state
     count = _Q.unpack(cells[b"stats:tx_count"])[0]
     state["tx_count"] = count
-    state["total_cents"] = _Q.unpack(cells[b"stats:total_cents"])[0]
+    state["total_montant"] = _D.unpack(cells[b"stats:total_montant"])[0]
     state["last_ts"] = _Q.unpack(cells[b"stats:last_ts"])[0]
     state["last_ville"] = cells[b"stats:last_ville"].decode("utf-8")
     state["last5"] = list(_LAST5.unpack(cells[b"stats:last5_cents"]))[5 - min(count, 5):]

@@ -78,7 +78,7 @@ class FeatureEngineTest(unittest.TestCase):
         self.assertEqual(f["day_of_week"], 5)  # 2026-06-04 is a Thursday -> 5 (1=Sunday)
         self.assertEqual(f["log_montant"], hive_round_float(__import__("math").log(167.5), 6))
         self.assertEqual(state["tx_count"], 1)
-        self.assertEqual(state["total_cents"], 16650)
+        self.assertEqual(state["total_montant"], 166.5)
         self.assertEqual(state["last5"], [16650])
 
     def test_burst_of_eight_in_one_batch_sees_previous_ones(self):
@@ -197,11 +197,16 @@ class FeatureEngineTest(unittest.TestCase):
         self.assertEqual(hive_round_float(0.00005, 4), 0.0001)
         self.assertEqual(hive_round_float(2.5e-05, 4), 0.0)
 
-    def test_prior_avg_exact_tie_rounds_half_up(self):
-        # 8 prior amounts totalling 987.61 -> 123.45125 exactly -> 123.4513
+    def test_prior_avg_mirrors_hive_double_accumulation_on_exact_ties(self):
+        # C000850 in the dataset: 8 prior amounts, exact mean 301.94125 (a tie at 4 decimals).
+        # Hive accumulates doubles, gets 301.94124999999997 and rounds down to 301.9412.
+        amounts = [23.48, 173.54, 60.66, 1416.56, 91.11, 277.97, 93.43, 278.78]
+        rows, _ = run(empty_state(REF), [tx(i, i * 10, a) for i, a in enumerate(amounts)] + [tx(8, 100, 86.2)])
+        self.assertEqual(rows[8].features["prior_avg_amount"], 301.9412)
+        # an exact tie whose double sum is not below it rounds up: 100*7 + 287.61 -> 987.61 / 8
         amounts = [100.0] * 7 + [287.61]
         rows, _ = run(empty_state(REF), [tx(i, i * 10, a) for i, a in enumerate(amounts)] + [tx(8, 100, 5.0)])
-        self.assertEqual(rows[8].features["prior_avg_amount"], 123.4513)
+        self.assertEqual(rows[8].features["prior_avg_amount"], hive_round_float(sum(amounts) / 8, 4))
 
     def test_codec_roundtrip_with_cold_start_and_accents(self):
         state = empty_state(dict(REF, ville="Fès"))

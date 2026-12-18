@@ -2,7 +2,7 @@
 
 State per client (plain dict):
     ref:   {"ville", "segment", "date_inscription" (YYYY-MM-DD), "age"}
-    tx_count, total_cents, last_ts (epoch s), last_ville,
+    tx_count, total_montant (running double sum, see prior_avg_amount), last_ts (epoch s), last_ville,
     last5   -> prior amounts in cents, oldest first, at most 5
     recent  -> [(epoch s, ville), ...] oldest first, prior events of the last 24h, at most RECENT_CAP
 
@@ -42,7 +42,7 @@ def empty_state(ref: dict) -> dict:
     return {
         "ref": dict(ref),
         "tx_count": 0,
-        "total_cents": 0,
+        "total_montant": 0.0,
         "last_ts": 0,
         "last_ville": "",
         "last5": [],
@@ -87,7 +87,9 @@ def _compute_all(state: dict, tx: dict, epoch: int, dt: datetime) -> dict:
     count = state["tx_count"]
     last5 = state["last5"]
 
-    prior_avg = round_fraction(Fraction(state["total_cents"], count * 100), 4) if count else 0.0
+    # Hive AVG() accumulates doubles in (ts, id) order and ROUND() sees that double; exact cent sums
+    # would round the 555 exact half-way ties of the test period differently from the Hive table.
+    prior_avg = hive_round_float(state["total_montant"] / count, 4) if count else 0.0
     if last5:
         avg5_exact = Fraction(sum(last5), len(last5) * 100)
         avg5 = round_fraction(avg5_exact, 4)
@@ -130,7 +132,7 @@ def _compute_all(state: dict, tx: dict, epoch: int, dt: datetime) -> dict:
 
 def _advance(state: dict, tx: dict, epoch: int, cents: int) -> None:
     state["tx_count"] += 1
-    state["total_cents"] += cents
+    state["total_montant"] += float(tx["montant"])
     state["last_ts"] = epoch
     state["last_ville"] = tx["ville"]
     state["last5"] = (state["last5"] + [cents])[-5:]
