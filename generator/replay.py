@@ -36,6 +36,8 @@ SALE_LABELS_PATH = RAW_DIR / "labels_sale.csv"
 
 CLIENT_ID_REGEX = re.compile(r'"id_client"\s*:\s*"([^"]+)"')
 TX_ID_REGEX = re.compile(r'"id_transaction"\s*:\s*"([^"]+)"')
+TS_REGEX = re.compile(r'"ts"\s*:\s*"([^"]*)"')
+DAY_REGEX = re.compile(r"^\d{4}-\d{2}-\d{2}")
 
 
 def count_data_rows_csv(path: Path) -> int:
@@ -49,15 +51,57 @@ def count_lines_jsonl(path: Path) -> int:
         return sum(1 for _ in fh)
 
 
-def build_uniform_index_set(total_rows: int, limit: int, seed: int) -> set[int] | None:
+def payload_day(ts: Any) -> str | None:
+    """YYYY-MM-DD of a payload ts ('T' or space separated), None when it does not look like a date."""
+    text = str(ts or "").strip()
+    return text[:10] if DAY_REGEX.match(text) else None
+
+
+def day_in_range(day: str | None, from_date: str | None, to_date: str | None) -> bool:
+    if from_date is None and to_date is None:
+        return True
+    if day is None:
+        return False
+    return (from_date is None or day >= from_date) and (to_date is None or day <= to_date)
+
+
+def build_uniform_index_set(
+    total_rows: int, limit: int, seed: int, eligible: set[int] | None = None
+) -> set[int] | None:
     """
-    Returns None if all rows should be streamed (limit <= 0 or limit >= total_rows),
-    otherwise returns a seeded uniformly sampled set of 0-based row indices.
+    Returns None if all rows should be streamed (limit <= 0 or limit >= population size and no
+    date filter), otherwise a set of 0-based row indices. `eligible` (rows passing the date filter)
+    is applied BEFORE the limit: the seeded uniform sample is drawn from the eligible rows only.
     """
-    if limit <= 0 or limit >= total_rows:
-        return None
+    population = sorted(eligible) if eligible is not None else range(total_rows)
+    if limit <= 0 or limit >= len(population):
+        return set(eligible) if eligible is not None else None
     rng = random.Random(seed)
-    return set(rng.sample(range(total_rows), k=limit))
+    return set(rng.sample(list(population), k=limit))
+
+
+def eligible_clean_indices(path: Path, from_date: str | None, to_date: str | None) -> set[int] | None:
+    if from_date is None and to_date is None:
+        return None
+    with path.open("r", encoding="utf-8") as fh:
+        return {
+            idx
+            for idx, row in enumerate(csv.DictReader(fh))
+            if day_in_range(payload_day(row["ts"]), from_date, to_date)
+        }
+
+
+def eligible_sale_indices(path: Path, from_date: str | None, to_date: str | None) -> set[int] | None:
+    """Sale lines whose payload ts cannot be read (corrupt JSON, missing/invalid ts) are excluded when filtering."""
+    if from_date is None and to_date is None:
+        return None
+    eligible: set[int] = set()
+    with path.open("r", encoding="utf-8", errors="replace") as fh:
+        for idx, line in enumerate(fh):
+            match = TS_REGEX.search(line)
+            if match and day_in_range(payload_day(match.group(1)), from_date, to_date):
+                eligible.add(idx)
+    return eligible
 
 
 def load_sale_labels(labels_path: Path) -> dict[str, int]:
@@ -75,7 +119,11 @@ def load_sale_labels(labels_path: Path) -> dict[str, int]:
 
 
 def select_seeded_fraud_burst(
-    clean_csv_path: Path, count: int, seed: int
+    clean_csv_path: Path,
+    count: int,
+    seed: int,
+    from_date: str | None = None,
+    to_date: str | None = None,
 ) -> list[dict[str, Any]]:
     """
     Selects `count` deterministic fraud rows and assigns collision-free IDs:
@@ -87,7 +135,9 @@ def select_seeded_fraud_burst(
     with clean_csv_path.open("r", encoding="utf-8") as fh:
         reader = csv.DictReader(fh)
         for row in reader:
-            if str(row.get("is_fraud", "")).strip() == "1":
+            if str(row.get("is_fraud", "")).strip() == "1" and day_in_range(
+                payload_day(row["ts"]), from_date, to_date
+            ):
                 fraud_candidates.append(row)
 
     rng = random.Random(seed)
@@ -178,29 +228,39 @@ def iter_combined_stream(
     limit: int,
     seed: int,
     sale_labels: dict[str, int],
+    from_date: str | None = None,
+    to_date: str | None = None,
 ) -> Iterator[tuple[str, str, str, int, str]]:
     if source == "clean":
         total_clean = count_data_rows_csv(CLEAN_CSV_PATH)
-        clean_idx = build_uniform_index_set(total_clean, limit, seed)
+        eligible = eligible_clean_indices(CLEAN_CSV_PATH, from_date, to_date)
+        clean_idx = build_uniform_index_set(total_clean, limit, seed, eligible)
         yield from iter_clean_records(CLEAN_CSV_PATH, clean_idx)
     elif source == "sale":
         total_sale = count_lines_jsonl(SALE_JSONL_PATH)
-        sale_idx = build_uniform_index_set(total_sale, limit, seed + 1)
+        eligible = eligible_sale_indices(SALE_JSONL_PATH, from_date, to_date)
+        sale_idx = build_uniform_index_set(total_sale, limit, seed + 1, eligible)
         yield from iter_sale_records(SALE_JSONL_PATH, sale_labels, sale_idx)
     elif source == "both":
         total_clean = count_data_rows_csv(CLEAN_CSV_PATH)
         total_sale = count_lines_jsonl(SALE_JSONL_PATH)
         total_all = total_clean + total_sale
-        if limit <= 0 or limit >= total_all:
-            clean_idx = None
-            sale_idx = None
+        clean_ok = eligible_clean_indices(CLEAN_CSV_PATH, from_date, to_date)
+        sale_ok = eligible_sale_indices(SALE_JSONL_PATH, from_date, to_date)
+        pool = sorted(
+            (clean_ok if clean_ok is not None else set(range(total_clean)))
+            | {total_clean + i for i in (sale_ok if sale_ok is not None else range(total_sale))}
+        )
+        if limit <= 0 or limit >= len(pool):
+            clean_idx = {i for i in pool if i < total_clean} if clean_ok is not None else None
+            sale_idx = {i - total_clean for i in pool if i >= total_clean} if sale_ok is not None else None
         else:
             # Uniformly sample `limit` positions across the combined 60k population
             # (preserving the natural 50k:10k ratio OR 50/50? Proportional uniform sample
             # across the combined pool, or proportional split so every row in clean+sale
             # has equal selection probability limit / total_all).
             rng = random.Random(seed)
-            combined_sample = rng.sample(range(total_all), k=limit)
+            combined_sample = rng.sample(pool, k=limit)
             clean_idx = {i for i in combined_sample if i < total_clean}
             sale_idx = {i - total_clean for i in combined_sample if i >= total_clean}
 
@@ -261,6 +321,22 @@ def parse_args() -> argparse.Namespace:
         help="Inject N deterministic collision-free fraud rows -> data/eval/injected_fraud_ids.csv.",
     )
     parser.add_argument(
+        "--from-date",
+        default=None,
+        help="Only replay rows whose payload ts day is >= YYYY-MM-DD (applied before --limit).",
+    )
+    parser.add_argument(
+        "--to-date",
+        default=None,
+        help="Only replay rows whose payload ts day is <= YYYY-MM-DD (applied before --limit).",
+    )
+    parser.add_argument(
+        "--burst-interleave",
+        action="store_true",
+        help="Send each --fraud-burst copy right after its original row inside the live stream "
+        "(instead of after the stream); needs the original rows to be part of the stream.",
+    )
+    parser.add_argument(
         "--seed",
         type=int,
         default=2026,
@@ -278,7 +354,9 @@ def main() -> None:
     args = parse_args()
     EVAL_DIR.mkdir(parents=True, exist_ok=True)
 
-    burst_rows = select_seeded_fraud_burst(CLEAN_CSV_PATH, args.fraud_burst, args.seed)
+    burst_rows = select_seeded_fraud_burst(
+        CLEAN_CSV_PATH, args.fraud_burst, args.seed, args.from_date, args.to_date
+    )
     sale_labels = (
         load_sale_labels(SALE_LABELS_PATH) if args.source in ("sale", "both") else {}
     )
@@ -331,8 +409,41 @@ def main() -> None:
                 ]
             )
 
+        burst_by_original = {str(r["original_id_transaction"]).strip(): r for r in burst_rows}
+        injected_rows: list[list[Any]] = []
+
+        def send_burst_row(row: dict[str, Any]) -> None:
+            nonlocal sent_total
+            tx_id = str(row["id_transaction"]).strip()
+            client_key = str(row["id_client"]).strip()
+            meta = producer.send(
+                args.topic, key=client_key, value=row_to_clean_payload(row)
+            ).get(timeout=15)
+            sent_total += 1
+            sent_by_source["fraud_burst"] += 1
+            label_writer.writerow([tx_id, 1, "fraud_burst", meta.partition, meta.offset, meta.timestamp])
+            injected_rows.append(
+                [
+                    tx_id,
+                    str(row["original_id_transaction"]).strip(),
+                    client_key,
+                    str(row["id_commercant"]).strip(),
+                    str(row["categorie"]).strip(),
+                    float(row["montant"]),
+                    str(row["canal"]).strip(),
+                    str(row["ville"]).strip(),
+                    str(row["pays"]).strip(),
+                    str(row["type_carte"]).strip(),
+                    1,
+                    meta.partition,
+                    meta.offset,
+                    meta.timestamp,
+                ]
+            )
+            throttle(sent_total)
+
         for client_key, raw_payload, tx_id, is_fraud, src_tag in iter_combined_stream(
-            args.source, args.limit, args.seed, sale_labels
+            args.source, args.limit, args.seed, sale_labels, args.from_date, args.to_date
         ):
             fut = producer.send(args.topic, key=client_key, value=raw_payload)
             pending_futures.append((fut, [tx_id, is_fraud, src_tag]))
@@ -341,6 +452,8 @@ def main() -> None:
 
             flush_pending(label_writer, force_all=False)
             throttle(sent_total)
+            if args.burst_interleave and tx_id in burst_by_original:
+                send_burst_row(burst_by_original.pop(tx_id))
 
             if sent_total % 10000 == 0:
                 elapsed = max(1e-6, time.perf_counter() - start_perf)
@@ -351,11 +464,17 @@ def main() -> None:
 
         flush_pending(label_writer, force_all=True)
 
-        if burst_rows:
+        if args.burst_interleave and burst_by_original:
+            print(f"[replay] WARNING: {len(burst_by_original)} burst originals were not in the stream; sending them last")
+        remaining = list(burst_by_original.values()) if args.burst_interleave else burst_rows
+        if remaining:
             print(
-                f"[replay] Injecting --fraud-burst={len(burst_rows)} collision-free seeded "
+                f"[replay] Injecting --fraud-burst={len(remaining)} collision-free seeded "
                 f"fraud rows (seed={args.seed}) -> {injected_out_path}"
             )
+            for row in remaining:
+                send_burst_row(row)
+        if burst_rows:
             with injected_out_path.open("w", newline="", encoding="utf-8") as bfh:
                 burst_writer = csv.writer(bfh)
                 burst_writer.writerow(
@@ -376,39 +495,7 @@ def main() -> None:
                         "kafka_ts_ms",
                     ]
                 )
-                for row in burst_rows:
-                    tx_id = str(row["id_transaction"]).strip()
-                    orig_id = str(row["original_id_transaction"]).strip()
-                    client_key = str(row["id_client"]).strip()
-                    raw_payload = row_to_clean_payload(row)
-                    meta = producer.send(
-                        args.topic, key=client_key, value=raw_payload
-                    ).get(timeout=15)
-                    sent_total += 1
-                    sent_by_source["fraud_burst"] += 1
-
-                    label_writer.writerow(
-                        [tx_id, 1, "fraud_burst", meta.partition, meta.offset, meta.timestamp]
-                    )
-                    burst_writer.writerow(
-                        [
-                            tx_id,
-                            orig_id,
-                            client_key,
-                            str(row["id_commercant"]).strip(),
-                            str(row["categorie"]).strip(),
-                            float(row["montant"]),
-                            str(row["canal"]).strip(),
-                            str(row["ville"]).strip(),
-                            str(row["pays"]).strip(),
-                            str(row["type_carte"]).strip(),
-                            1,
-                            meta.partition,
-                            meta.offset,
-                            meta.timestamp,
-                        ]
-                    )
-                    throttle(sent_total)
+                burst_writer.writerows(injected_rows)
 
     producer.flush()
     producer.close()

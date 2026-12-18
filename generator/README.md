@@ -6,6 +6,8 @@ Streams `data/raw/transactions_50000.csv` (`clean`), `data/raw/transactions_sale
 - In `sale` / `both` modes, truncated JSON, missing fields, negative amounts, and duplicates are forwarded **as raw bytes** so Bronze preserves them and Silver/Streaming quarantine rejects and counts them.
 - `--fraud-burst K --seed 2026` injects a deterministic seeded set of `K` known fraud transactions and writes them (including `t0 = kafka_ts_ms`) to `data/eval/injected_fraud_ids.csv`.
 
+- `--from-date YYYY-MM-DD` / `--to-date YYYY-MM-DD` keep only rows whose payload `ts` day is in range, applied **before** `--limit` (lines with an unreadable `ts` are excluded while a date filter is active). `--burst-interleave` sends each `--fraud-burst` copy right after its original row inside the live stream (bursts are drawn from the date range).
+
 ## Commands
 
 ```bash
@@ -17,4 +19,9 @@ python generator/replay.py --source sale --rate 100 --limit 1000
 
 # Replay interleaved clean + sale stream with 20 deterministic seeded fraud-burst rows
 python generator/replay.py --source both --rate 150 --limit 2000 --fraud-burst 20 --seed 2026
+```
+
+```bash
+# Test period only (7,552 rows) at 500 msg/s; reset the scoring state first with bash hbase/reset_state.sh
+python generator/replay.py --source clean --from-date 2026-06-04 --to-date 2026-06-30 --rate 500
 ```
