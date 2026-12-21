@@ -38,6 +38,7 @@ from api.schemas import (  # noqa: E402
     ServiceStatus,
 )
 from dashboard import data as dash_data  # noqa: E402
+from profile_codec import decode_state  # noqa: E402
 
 HBASE_HOST = os.environ.get("HBASE_HOST", dash_data.HBASE_HOST)
 HBASE_PORT = int(os.environ.get("HBASE_PORT", str(dash_data.HBASE_PORT)))
@@ -140,27 +141,20 @@ def _normalize_alert(raw: dict[str, Any]) -> AlertItem:
 
 def _read_client_profile(conn: dash_data.Hbase, id_client: str) -> ClientProfileSummary | None:
     cells = conn.table(dash_data.STATE_TABLE).row(id_client.encode("utf-8"))
-    if not cells:
+    if b"ref:ville" not in cells:
         return None
-
-    def _str(key: bytes) -> str | None:
-        val = cells.get(key)
-        return val.decode("utf-8", errors="replace") if val is not None else None
-
-    age_raw = _str(b"ref:age")
-    tx_raw = _str(b"stats:tx_count")
-    tot_raw = _str(b"stats:total_montant")
-    last_ts_raw = _str(b"stats:last_ts_epoch")
+    state = decode_state(cells)  # cells are binary (docs/profils_schema.md)
+    ref = state["ref"]
     return ClientProfileSummary(
         id_client=id_client,
-        ville=_str(b"ref:ville"),
-        segment=_str(b"ref:segment"),
-        date_inscription=_str(b"ref:date_inscription"),
-        age=int(age_raw) if age_raw and age_raw.isdigit() else None,
-        tx_count=int(tx_raw) if tx_raw and tx_raw.isdigit() else 0,
-        total_montant=float(tot_raw) if tot_raw else 0.0,
-        last_ts_epoch=int(last_ts_raw) if last_ts_raw and last_ts_raw.isdigit() else None,
-        last_ville=_str(b"stats:last_ville"),
+        ville=ref["ville"],
+        segment=ref["segment"],
+        date_inscription=ref["date_inscription"],
+        age=ref["age"],
+        tx_count=state["tx_count"],
+        total_montant=round(state["total_montant"], 2),
+        last_ts_epoch=state["last_ts"] or None,
+        last_ville=state["last_ville"] or None,
     )
 
 

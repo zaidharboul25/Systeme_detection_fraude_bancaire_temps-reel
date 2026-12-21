@@ -10,6 +10,7 @@ import csv
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,9 @@ HBASE_PORT = int(os.environ.get("HBASE_PORT", "9090"))
 HIVE_HOST = os.environ.get("HIVE_HOST", "localhost")
 HIVE_PORT = int(os.environ.get("HIVE_PORT", "10000"))
 EVAL_DIR = ROOT / "data" / "eval"
+# what the data is in: the generated data is Moroccan (MAD); the Kaggle Sparkov run sets USD / US
+CURRENCY = os.environ.get("FRAUD_CURRENCY", "MAD")
+HOME_COUNTRY = os.environ.get("FRAUD_HOME_COUNTRY", "MA")
 LIVE_TABLE, ALERT_TABLE, STATE_TABLE = "alertes_live", "alertes", "profils"
 MARKER_ROW = b"_batch_marker"
 SEVERITY_BADGE = {"high": "🔴 HIGH", "alert": "🟠 ALERT"}
@@ -52,6 +56,7 @@ class Hbase:
 
     def __init__(self, host: str, port: int):
         self.host, self.port, self._conn = host, port, None
+        self._lock = threading.Lock()  # one Thrift socket shared by all sessions/threads
 
     def close(self) -> None:
         try:
@@ -62,16 +67,17 @@ class Hbase:
         self._conn = None
 
     def call(self, table: str, method: str, *args, **kwargs):
-        for attempt in (1, 2):
-            try:
-                if self._conn is None:
-                    self._conn = happybase.Connection(host=self.host, port=self.port, timeout=8000)
-                result = getattr(self._conn.table(table), method)(*args, **kwargs)
-                return list(result) if method == "scan" else result
-            except Exception:
-                self.close()
-                if attempt == 2:
-                    raise
+        with self._lock:
+            for attempt in (1, 2):
+                try:
+                    if self._conn is None:
+                        self._conn = happybase.Connection(host=self.host, port=self.port, timeout=8000)
+                    result = getattr(self._conn.table(table), method)(*args, **kwargs)
+                    return list(result) if method == "scan" else result
+                except Exception:
+                    self.close()
+                    if attempt == 2:
+                        raise
 
     def table(self, name: str) -> _Table:
         return _Table(self, name)
@@ -211,3 +217,44 @@ def alert_precision(conn: Hbase) -> dict[str, int]:
     ids = [dict(c)[b"tx:id_transaction"].decode() for _, c in conn.table(ALERT_TABLE).scan(columns=[b"tx:id_transaction"])]
     tp = sum(1 for i in ids if labels.get(i) == 1)
     return {"alerts": len(ids), "tp": tp, "fp": len(ids) - tp, "frauds_in_labels": sum(labels.values())}
+
+
+# ---------------------------------------------------------------- plain-language view (client profile, reasons)
+RISK_LABEL = {"high": "High", "alert": "Medium"}  # only payments above the model threshold are stored: no "Low" row exists
+
+
+def client_profile(conn: Hbase, id_client: str) -> dict[str, Any] | None:
+    """Home city, age, segment and payment summary from `profils` (state after the client's latest payment)."""
+    from profile_codec import decode_state
+
+    cells = conn.table(STATE_TABLE).row(id_client.encode("utf-8"))
+    if b"ref:ville" not in cells:
+        return None
+    s = decode_state(cells)
+    count = s["tx_count"]
+    return {
+        "home_city": s["ref"]["ville"], "age": s["ref"]["age"], "segment": s["ref"]["segment"],
+        "client_since": s["ref"]["date_inscription"], "payments": count,
+        "usual_amount": s["total_montant"] / count if count else None,
+        "last_amounts": [c / 100 for c in s["last5"]], "last_city": s["last_ville"] or None,
+        "last_ts": s["last_ts"] or None,
+    }
+
+
+def why_flagged(alert: dict[str, Any], profile: dict[str, Any] | None) -> str:
+    """Simple checks that stand out for this payment; not the model's own explanation."""
+    reasons = []
+    if alert.get("pays") and alert["pays"] != HOME_COUNTRY:
+        reasons.append(f"paid abroad ({alert['pays']})")
+    if profile and alert.get("ville") and alert["ville"] != profile["home_city"]:
+        reasons.append(f"away from home city {profile['home_city']}")
+    hour = int(str(alert.get("ts", ""))[11:13] or -1) if len(str(alert.get("ts", ""))) >= 13 else -1
+    if 0 <= hour < 6:
+        reasons.append(f"at night ({hour:02d}:00)")
+    usual = profile and profile["usual_amount"]
+    if usual and alert["montant_mad"] >= 3 * usual:
+        reasons.append(f"{alert['montant_mad'] / usual:.0f}x the usual amount")
+    if alert.get("canal") == "en_ligne" and reasons:
+        reasons.append("online")
+    text = ", ".join(reasons)
+    return text[0].upper() + text[1:] if reasons else "Unusual mix of details (no single simple rule)"

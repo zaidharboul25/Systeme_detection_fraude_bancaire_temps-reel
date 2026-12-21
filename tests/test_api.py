@@ -56,6 +56,18 @@ class ApiUnitTests(unittest.TestCase):
             self.assertEqual(r_low.status_code, 200)
             self.assertEqual(r_low.json()["limit"], 1)
 
+    def test_client_profile_decodes_binary_cells(self) -> None:
+        from feature_engine import empty_state
+        from profile_codec import encode_state
+
+        ref = {"ville": "Tétouan", "segment": "jeune", "date_inscription": "2024-05-01", "age": 31}
+        cells = encode_state({**empty_state(ref), "tx_count": 3, "total_montant": 301.5, "last_ts": 1780000000,
+                              "last_ville": "Rabat", "last5": [100, 200, 300]})
+        with patch.object(api_main.dash_data.Hbase, "call", return_value=cells):
+            profile = api_main._read_client_profile(api_main.dash_data.connect(), "C000001")
+        self.assertEqual((profile.ville, profile.age, profile.tx_count, profile.total_montant, profile.last_ts_epoch),
+                         ("Tétouan", 31, 3, 301.5, 1780000000))
+
     def test_alerts_invalid_severity_rejected(self) -> None:
         resp = self.client.get("/api/alerts?severity=bogus")
         self.assertEqual(resp.status_code, 422)

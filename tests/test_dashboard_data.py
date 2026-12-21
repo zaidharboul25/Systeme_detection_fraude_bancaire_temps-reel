@@ -32,5 +32,20 @@ class RowTest(unittest.TestCase):
         self.assertEqual(row["latency_ms"], 1500)
 
 
+
+class WhyFlaggedTest(unittest.TestCase):
+    PROFILE = {"home_city": "Rabat", "usual_amount": 100.0}
+
+    def test_reasons(self):
+        alert = {"pays": "TR", "ville": "Tanger", "ts": "2026-06-30T02:10:00", "montant_mad": 450.0, "canal": "en_ligne"}
+        self.assertEqual(data.why_flagged(alert, self.PROFILE),
+                         "Paid abroad (TR), away from home city Rabat, at night (02:00), 4x the usual amount, online")
+
+    def test_no_simple_reason(self):
+        alert = {"pays": "MA", "ville": "Rabat", "ts": "2026-06-30T14:00:00", "montant_mad": 120.0, "canal": "en_ligne"}
+        self.assertEqual(data.why_flagged(alert, self.PROFILE), "Unusual mix of details (no single simple rule)")
+        self.assertEqual(data.why_flagged(alert, None), "Unusual mix of details (no single simple rule)")
+
+
 if __name__ == "__main__":
     unittest.main()
