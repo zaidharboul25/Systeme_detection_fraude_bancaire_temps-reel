@@ -110,7 +110,8 @@ def main() -> None:
     print("[hive] 2. Running hive/features_client.hql (Leak-free AS-OF Gold client features)...")
     run_beeline_file("/workspace/hive/features_client.hql")
 
-    query_files = sorted(QUERIES_DIR.glob("*.hql"))
+    # hbase_*.hql need the alertes tables and run through hive/run_hbase_queries.py
+    query_files = sorted(QUERIES_DIR.glob("[0-9]*.hql"))
     md_lines = [
         "# Hive Analytical Query Results (`Step 3.4` & `3.5`)",
         "",

@@ -134,6 +134,7 @@ class Scorer:
         )
         self.connection = None
         self._query_id = None
+        self.last_put_ms = 0  # timestamp of the last profils write
         self.warm_up()
         print(f"[scorer] model={MODEL_PATH} features={len(self.feature_names)} threshold={self.threshold} "
               f"high_severity_threshold={self.high_threshold}", flush=True)
@@ -284,7 +285,11 @@ class Scorer:
         self.timing["parquet_ms"] = (time.perf_counter() - t0) * 1000
 
         t0 = time.perf_counter()
-        with table.batch(batch_size=1000) as b:  # profils and the batch marker go out in the same mutation call
+        # HBase keeps the highest timestamp: after a backward clock step (WSL2) a server-stamped put would stay hidden.
+        if marker and not self.last_put_ms:
+            self.last_put_ms = table.row(MARKER_ROW, columns=[MARKER_CELL], include_timestamp=True)[MARKER_CELL][1]
+        self.last_put_ms = max(int(time.time() * 1000), self.last_put_ms + 1)
+        with table.batch(batch_size=1000, timestamp=self.last_put_ms) as b:  # profils and the batch marker go out in the same mutation call
             for client, state in new_states.items():
                 b.put(client.encode(), encode_state(state))
             b.put(MARKER_ROW, {MARKER_CELL: batch_id.to_bytes(8, "big", signed=True),

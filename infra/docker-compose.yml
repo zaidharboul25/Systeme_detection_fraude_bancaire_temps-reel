@@ -24,8 +24,8 @@ services:
       - HADOOP_HEAPSIZE_MAX=512
     command: ["hdfs", "namenode"]
     ports:
-      - "9870:9870"
-      - "9000:9000"
+      - "${NAMENODE_UI_PORT:-9870}:9870"
+      - "${NAMENODE_RPC_PORT:-9000}:9000"
     volumes:
       - hdfs_namenode:/data
       - ..:/workspace
@@ -84,7 +84,7 @@ services:
       - YARN_RESOURCEMANAGER_HEAPSIZE=512
     command: ["yarn", "resourcemanager"]
     ports:
-      - "8088:8088"
+      - "${RM_UI_PORT:-8088}:8088"
     volumes:
       - ..:/workspace
     mem_limit: 900m
@@ -111,7 +111,7 @@ services:
       - YARN_NODEMANAGER_HEAPSIZE=384
     command: ["yarn", "nodemanager"]
     ports:
-      - "8042:8042"
+      - "${NM_UI_PORT:-8042}:8042"
     volumes:
       - ..:/workspace
     mem_limit: 1280m

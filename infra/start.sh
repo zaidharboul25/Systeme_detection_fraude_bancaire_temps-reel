@@ -69,6 +69,11 @@ if [ "$NEED_CORE" -eq 1 ]; then
   fi
 fi
 
+# The Hive image copies JARs from fraud-hbase, so that image must exist before Hive is built.
+if [[ " ${PROFILE_ARGS[*]} " == *" batch "* ]]; then
+  docker compose -f "${COMPOSE_FILE}" --profile stream build hbase
+fi
+
 echo "[start.sh] Starting containers with: ${PROFILE_ARGS[*]}"
 docker compose -f "${COMPOSE_FILE}" "${PROFILE_ARGS[@]}" up -d --build
 

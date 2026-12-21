@@ -28,7 +28,12 @@ upload_file() {
 
 upload_file "data/raw/clients.csv" "/datalake/raw/clients/clients.csv"
 upload_file "data/raw/commercants.csv" "/datalake/raw/commercants/commercants.csv"
-upload_file "data/raw/paysim.csv" "/datalake/raw/paysim/paysim.csv"
+# paysim.csv (470 MB) is for volume tests only; no job reads it.
+if [ -f "$(dirname "${BASH_SOURCE[0]}")/../data/raw/paysim.csv" ]; then
+  upload_file "data/raw/paysim.csv" "/datalake/raw/paysim/paysim.csv"
+else
+  echo "[upload_raw] data/raw/paysim.csv not found -> skipped (volume tests only)."
+fi
 
 # Optional flag --all to also stage clean CSV and noisy JSONL on HDFS for Pig/MR batch comparisons
 if [ "${1:-}" = "--all" ]; then
