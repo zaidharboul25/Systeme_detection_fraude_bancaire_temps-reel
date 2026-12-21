@@ -1,0 +1,178 @@
+{
+  "active_model": true,
+  "feature_count": 25,
+  "features": [
+    "montant",
+    "log_montant",
+    "hour_of_day",
+    "day_of_week",
+    "is_night_tx",
+    "is_foreign_country",
+    "is_away_from_home_city",
+    "age_client",
+    "account_tenure_days",
+    "prior_tx_count",
+    "prior_avg_amount",
+    "avg_amount_prev_5",
+    "max_amount_prev_5",
+    "amount_to_prev5_ratio",
+    "time_since_prev_tx_sec",
+    "is_city_changed_vs_prev",
+    "tx_count_prev_1h",
+    "tx_count_prev_24h",
+    "distinct_cities_prev_24h",
+    "categorie",
+    "canal",
+    "pays",
+    "type_carte",
+    "segment_client",
+    "ville"
+  ],
+  "high_severity_test_metrics": {
+    "alerts_per_1000": 13.389551624845742,
+    "auc_pr": {
+      "bootstrap_95_ci": [
+        0.735098879455215,
+        0.8261455815456173
+      ],
+      "estimate": 0.7813553520162836
+    },
+    "bootstrap_resamples": 1000,
+    "bootstrap_seed": 20261217,
+    "business_cost": 20370.0,
+    "confusion_matrix": {
+      "fn": 32,
+      "fp": 437,
+      "tn": 47937,
+      "tp": 214
+    },
+    "f1": 0.4771460423634336,
+    "precision": {
+      "bootstrap_95_ci": [
+        0.29473519221250616,
+        0.3639499387341533
+      ],
+      "estimate": 0.32872503840245776
+    },
+    "recall": {
+      "bootstrap_95_ci": [
+        0.8255696631556992,
+        0.9094569593274525
+      ],
+      "estimate": 0.8699186991869918
+    },
+    "threshold": 0.5148527047194995,
+    "validation_target_recall": 0.8
+  },
+  "high_severity_threshold": 0.5148527047194995,
+  "model_family": "RandomForest",
+  "model_parameters": {
+    "maxBins": 64,
+    "maxDepth": 8,
+    "numTrees": 60,
+    "seed": 20261217
+  },
+  "model_version": "v2",
+  "pipeline_hdfs_path": "/models/v2",
+  "preprocessing": {
+    "assembler": "VectorAssembler(handleInvalid=keep)",
+    "categorical_indexer": "StringIndexer(handleInvalid=keep)",
+    "numeric_imputer": "Imputer(strategy=median), fitted on train only",
+    "one_hot_encoder": "OneHotEncoder(handleInvalid=keep, dropLast=false)",
+    "scaler": "StandardScaler(withMean=false, withStd=true)"
+  },
+  "removed_artifact_features": [
+    "is_merchant_cat_mismatch"
+  ],
+  "retained_categorical_note": "categorie kept; removing it in v1_noartifact dropped test AUC-PR from 0.616641 to 0.446435",
+  "role": "active_production_model",
+  "runtime": {
+    "master": "local[2]",
+    "spark": "3.5.3"
+  },
+  "temporal_split": {
+    "test": {
+      "days": 27,
+      "end": "2026-09-20",
+      "frauds": 246,
+      "rows": 48620,
+      "start": "2026-06-04"
+    },
+    "train": {
+      "days": 127,
+      "end": "2026-02-13",
+      "frauds": 936,
+      "rows": 185562,
+      "start": "2024-09-20"
+    },
+    "validation": {
+      "days": 27,
+      "end": "2026-06-03",
+      "frauds": 275,
+      "rows": 46104,
+      "start": "2026-02-14"
+    }
+  },
+  "test_metrics": {
+    "alerts_per_1000": 31.386260798025507,
+    "auc_pr": {
+      "bootstrap_95_ci": [
+        0.735098879455215,
+        0.8261455815456173
+      ],
+      "estimate": 0.7813553520162836
+    },
+    "bootstrap_resamples": 1000,
+    "bootstrap_seed": 20261217,
+    "business_cost": 24530.0,
+    "confusion_matrix": {
+      "fn": 23,
+      "fp": 1303,
+      "tn": 47071,
+      "tp": 223
+    },
+    "f1": 0.2516930022573363,
+    "precision": {
+      "bootstrap_95_ci": [
+        0.12990503450078963,
+        0.16454676347358507
+      ],
+      "estimate": 0.14613368283093053
+    },
+    "recall": {
+      "bootstrap_95_ci": [
+        0.8690375302663439,
+        0.9419147148588869
+      ],
+      "estimate": 0.9065040650406504
+    },
+    "threshold": 0.45172341485180895,
+    "validation_target_recall": 0.9
+  },
+  "threshold": 0.45172341485180895,
+  "threshold_selection": {
+    "C_fn": 500.0,
+    "C_fp": 10.0,
+    "high_severity": {
+      "threshold": 0.5148527047194995,
+      "validation_alerts_per_1000": 15.378275203886865,
+      "validation_cost": 32390.0,
+      "validation_f1": 0.4471544715447155,
+      "validation_precision": 0.31029619181946405,
+      "validation_recall": 0.8,
+      "validation_target_recall": 0.8
+    },
+    "method": "highest validation threshold meeting target validation recall (chosen at 0.90 to absorb validation->test temporal shrinkage; 0.80 used for high_severity_threshold)",
+    "primary": {
+      "threshold": 0.45172341485180895,
+      "validation_alerts_per_1000": 33.16415061599861,
+      "validation_cost": 26310.0,
+      "validation_f1": 0.2749445676274945,
+      "validation_precision": 0.16219751471550034,
+      "validation_recall": 0.9018181818181819,
+      "validation_target_recall": 0.9
+    }
+  },
+  "training_code_git_hash": "3466a2e0647f6dc33bd99312144ef8309d2ab097",
+  "validation_auc_pr": 0.6936190805598973
+}

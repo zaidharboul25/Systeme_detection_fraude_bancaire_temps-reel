@@ -29,42 +29,42 @@
     "ville"
   ],
   "high_severity_test_metrics": {
-    "alerts_per_1000": 48.59639830508475,
+    "alerts_per_1000": 13.389551624845742,
     "auc_pr": {
       "bootstrap_95_ci": [
-        0.5276503204778861,
-        0.6972695918570236
+        0.735098879455215,
+        0.8261455815456173
       ],
-      "estimate": 0.6166408948612029
+      "estimate": 0.7813553520162836
     },
     "bootstrap_resamples": 1000,
     "bootstrap_seed": 20261217,
-    "business_cost": 15820.0,
+    "business_cost": 20370.0,
     "confusion_matrix": {
-      "fn": 26,
-      "fp": 282,
-      "tn": 7159,
-      "tp": 85
+      "fn": 32,
+      "fp": 437,
+      "tn": 47937,
+      "tp": 214
     },
-    "f1": 0.35564853556485354,
+    "f1": 0.4771460423634336,
     "precision": {
       "bootstrap_95_ci": [
-        0.18699186991869918,
-        0.27696197246211507
+        0.29473519221250616,
+        0.3639499387341533
       ],
-      "estimate": 0.23160762942779292
+      "estimate": 0.32872503840245776
     },
     "recall": {
       "bootstrap_95_ci": [
-        0.6896468028121862,
-        0.8407183028699032
+        0.8255696631556992,
+        0.9094569593274525
       ],
-      "estimate": 0.7657657657657657
+      "estimate": 0.8699186991869918
     },
-    "threshold": 0.525252099555059,
+    "threshold": 0.5148527047194995,
     "validation_target_recall": 0.8
   },
-  "high_severity_threshold": 0.525252099555059,
+  "high_severity_threshold": 0.5148527047194995,
   "model_family": "RandomForest",
   "model_parameters": {
     "maxBins": 64,
@@ -93,86 +93,86 @@
   "temporal_split": {
     "test": {
       "days": 27,
-      "end": "2026-06-30",
-      "frauds": 111,
-      "rows": 7552,
+      "end": "2026-09-20",
+      "frauds": 246,
+      "rows": 48620,
       "start": "2026-06-04"
     },
     "train": {
       "days": 127,
-      "end": "2026-05-07",
-      "frauds": 516,
-      "rows": 34942,
-      "start": "2026-01-01"
+      "end": "2026-02-13",
+      "frauds": 936,
+      "rows": 185562,
+      "start": "2024-09-20"
     },
     "validation": {
       "days": 27,
       "end": "2026-06-03",
-      "frauds": 123,
-      "rows": 7506,
-      "start": "2026-05-08"
+      "frauds": 275,
+      "rows": 46104,
+      "start": "2026-02-14"
     }
   },
   "test_metrics": {
-    "alerts_per_1000": 93.48516949152543,
+    "alerts_per_1000": 31.386260798025507,
     "auc_pr": {
       "bootstrap_95_ci": [
-        0.5276503204778861,
-        0.6972695918570236
+        0.735098879455215,
+        0.8261455815456173
       ],
-      "estimate": 0.6166408948612029
+      "estimate": 0.7813553520162836
     },
     "bootstrap_resamples": 1000,
     "bootstrap_seed": 20261217,
-    "business_cost": 11560.0,
+    "business_cost": 24530.0,
     "confusion_matrix": {
-      "fn": 11,
-      "fp": 606,
-      "tn": 6835,
-      "tp": 100
+      "fn": 23,
+      "fp": 1303,
+      "tn": 47071,
+      "tp": 223
     },
-    "f1": 0.24479804161566707,
+    "f1": 0.2516930022573363,
     "precision": {
       "bootstrap_95_ci": [
-        0.11520738892001561,
-        0.1673869853322643
+        0.12990503450078963,
+        0.16454676347358507
       ],
-      "estimate": 0.141643059490085
+      "estimate": 0.14613368283093053
     },
     "recall": {
       "bootstrap_95_ci": [
-        0.8389830508474576,
-        0.9528375589622642
+        0.8690375302663439,
+        0.9419147148588869
       ],
-      "estimate": 0.9009009009009009
+      "estimate": 0.9065040650406504
     },
-    "threshold": 0.41355311565431485,
+    "threshold": 0.45172341485180895,
     "validation_target_recall": 0.9
   },
-  "threshold": 0.41355311565431485,
+  "threshold": 0.45172341485180895,
   "threshold_selection": {
     "C_fn": 500.0,
     "C_fp": 10.0,
     "high_severity": {
-      "threshold": 0.525252099555059,
-      "validation_alerts_per_1000": 50.89261923794298,
-      "validation_cost": 14830.0,
-      "validation_f1": 0.3920792079207921,
-      "validation_precision": 0.2591623036649215,
-      "validation_recall": 0.8048780487804879,
+      "threshold": 0.5148527047194995,
+      "validation_alerts_per_1000": 15.378275203886865,
+      "validation_cost": 32390.0,
+      "validation_f1": 0.4471544715447155,
+      "validation_precision": 0.31029619181946405,
+      "validation_recall": 0.8,
       "validation_target_recall": 0.8
     },
     "method": "highest validation threshold meeting target validation recall (chosen at 0.90 to absorb validation->test temporal shrinkage; 0.80 used for high_severity_threshold)",
     "primary": {
-      "threshold": 0.41355311565431485,
-      "validation_alerts_per_1000": 92.72581934452438,
-      "validation_cost": 11850.0,
-      "validation_f1": 0.2710622710622711,
-      "validation_precision": 0.15948275862068967,
-      "validation_recall": 0.9024390243902439,
+      "threshold": 0.45172341485180895,
+      "validation_alerts_per_1000": 33.16415061599861,
+      "validation_cost": 26310.0,
+      "validation_f1": 0.2749445676274945,
+      "validation_precision": 0.16219751471550034,
+      "validation_recall": 0.9018181818181819,
       "validation_target_recall": 0.9
     }
   },
-  "training_code_git_hash": "3fdcc19e4eb3a7f96afb469ab7b334b5ad1eb155",
-  "validation_auc_pr": 0.7524267123861379
+  "training_code_git_hash": "3466a2e0647f6dc33bd99312144ef8309d2ab097",
+  "validation_auc_pr": 0.6936190805598973
 }
