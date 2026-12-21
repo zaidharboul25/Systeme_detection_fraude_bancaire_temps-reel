@@ -90,6 +90,17 @@ while [ "$ELAPSED" -lt "$MAX_WAIT" ]; do
   ELAPSED=$((ELAPSED + 4))
 done
 
+# Live scorer runs inside fraud-spark; it resumes from its checkpoint, so a restart does not rescore.
+if [[ " ${PROFILE_ARGS[*]} " == *" stream "* ]]; then
+  if docker exec fraud-spark pgrep -f fraud_scorer.py >/dev/null 2>&1; then
+    echo "[start.sh] Live scorer already running."
+  else
+    echo "[start.sh] Starting the live scorer..."
+    bash "${SCRIPT_DIR}/../streaming/run_scorer.sh" start
+  fi
+  echo "[start.sh] Dashboard: http://localhost:8502   API: http://localhost:8000/docs"
+fi
+
 echo ""
 echo "[start.sh] Active cluster status:"
 docker compose -f "${COMPOSE_FILE}" --profile core --profile stream --profile batch ps

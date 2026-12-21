@@ -26,4 +26,6 @@ echo "[hbase] Starting HBase Thrift1 server on port 9090..."
 
 trap '/opt/hbase/bin/hbase-daemon.sh stop thrift || true; /opt/hbase/bin/hbase-daemon.sh stop master || true; exit 0' SIGTERM SIGINT
 
-tail -F /opt/hbase/logs/*.log
+# tail in the background + wait, so the SIGTERM trap runs at once and HBase shuts down cleanly
+tail -F /opt/hbase/logs/*.log &
+wait $!

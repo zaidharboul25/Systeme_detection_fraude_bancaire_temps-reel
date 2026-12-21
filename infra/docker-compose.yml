@@ -173,6 +173,7 @@ services:
         HBASE_VERSION: "2.5.8"
     image: fraud-hbase:2.5.8-hadoop3
     container_name: fraud-hbase
+    stop_grace_period: 90s  # time for a clean HBase shutdown before Docker kills it
     hostname: hbase
     profiles: ["stream"]
     environment:
@@ -266,6 +267,58 @@ services:
       timeout: 10s
       retries: 12
       start_period: 40s
+    networks:
+      - fraud-net
+
+  # =========================================================================
+  # Dashboard (8502) and REST API (8000), started with the `stream` profile.
+  # Data settings (currency, home country) come from infra/.env.
+  # =========================================================================
+  dashboard:
+    build:
+      context: ..
+      dockerfile: infra/dashboard/Dockerfile
+    image: fraud-ui:1.0
+    container_name: fraud-dashboard
+    profiles: ["stream"]
+    depends_on:
+      hbase:
+        condition: service_healthy
+    environment:
+      - HBASE_HOST=hbase
+      - HIVE_HOST=hive-server
+      - FRAUD_CURRENCY=${FRAUD_CURRENCY:-MAD}
+      - FRAUD_HOME_COUNTRY=${FRAUD_HOME_COUNTRY:-MA}
+    volumes:
+      - ..:/workspace:ro
+    ports:
+      - "8502:8502"
+    mem_limit: 512m
+    restart: unless-stopped
+    networks:
+      - fraud-net
+
+  api:
+    image: fraud-ui:1.0
+    container_name: fraud-api
+    profiles: ["stream"]
+    depends_on:
+      hbase:
+        condition: service_healthy
+      dashboard:
+        condition: service_started
+    command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      - HBASE_HOST=hbase
+      - HIVE_HOST=hive-server
+      - KAFKA_BOOTSTRAP=kafka:29092
+      - NAMENODE_HTTP=http://namenode:9870
+    volumes:
+      - ..:/workspace:ro
+    ports:
+      - "8000:8000"
+    mem_limit: 384m
+    restart: unless-stopped
     networks:
       - fraud-net
 
