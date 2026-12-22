@@ -1,0 +1,96 @@
+\documentclass[a4paper,11pt,oneside]{report}
+
+% ===================== Packages =====================
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{multirow}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{float}
+\usepackage{xspace}
+
+% Intitulés français (le conteneur de compilation n'a pas les motifs babel-french)
+\renewcommand{\contentsname}{Table des matières}
+\renewcommand{\listfigurename}{Liste des figures}
+\renewcommand{\listtablename}{Liste des tableaux}
+\renewcommand{\chaptername}{Chapitre}
+\renewcommand{\bibname}{Bibliographie}
+\renewcommand{\appendixname}{Annexe}
+
+% ===================== Couleurs =====================
+\definecolor{frblue}{RGB}{30,60,110}
+\definecolor{frgray}{RGB}{90,90,90}
+\definecolor{frorange}{RGB}{194,65,12}
+\definecolor{frteal}{RGB}{15,118,110}
+
+% Zone à compléter, visible à l'impression
+\newcommand{\ACOMPLETER}[1]{\colorbox{yellow}{\textbf{[À compléter~: #1]}}}
+
+\hypersetup{
+  colorlinks=true, linkcolor=frblue, citecolor=frblue, urlcolor=frblue,
+  pdftitle={Détection de fraude bancaire en temps réel},
+  pdfauthor={Zakariae Chelle, Yasmine Isakrouhen, Mohamed Mouh Ousselam, Zaid Harboul}
+}
+
+% En-tête : titre de la section ; pied : numéro de page centré
+\makeatletter
+\let\frheadings\ps@headings
+\def\ps@headings{\frheadings
+  \def\@oddhead{{\slshape\rightmark}\hfil}%
+  \def\@oddfoot{\hfil\thepage\hfil}}
+\makeatother
+\pagestyle{headings}
+
+\captionsetup[figure]{labelfont=bf,name=Fig.,font=small}
+\captionsetup[table]{labelfont=bf,name=Tab.,font=small}
+\numberwithin{equation}{chapter}
+\numberwithin{figure}{chapter}
+\numberwithin{table}{chapter}
+
+\widowpenalty=10000
+\clubpenalty=10000
+\raggedbottom
+\emergencystretch=2em
+
+\begin{document}
+
+\pagenumbering{roman}
+\input{frontmatter/cover}
+\input{frontmatter/remerciements}
+\input{frontmatter/resume}
+\tableofcontents
+\listoffigures
+\listoftables
+\input{frontmatter/acronymes}
+
+\cleardoublepage
+\pagenumbering{arabic}
+
+\input{chapters/introduction}
+\input{chapters/ch1_contexte}
+\input{chapters/ch2_architecture}
+\input{chapters/ch3_methodes}
+\input{chapters/ch4_experimentation}
+\input{chapters/ch5_implementation}
+\input{chapters/conclusion}
+
+\begingroup
+\small
+\bibliographystyle{ieeetr}
+\bibliography{biblio}
+\endgroup
+
+\appendix
+\input{chapters/annexes}
+
+\end{document}

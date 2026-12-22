@@ -1,0 +1,420 @@
+\chapter{Expérimentations, résultats et discussion}
+\label{ch:experimentation}
+
+\section*{Introduction du chapitre}
+Ce chapitre présente l'environnement d'expérimentation, une étude comparative préliminaire, les données et leur préparation, puis les résultats des trois modèles sur l'ensemble de test. Il analyse ensuite ces résultats sous plusieurs angles (variables, seuil, montants élevés, cas d'extrapolation), vérifie l'équivalence entre production et hors ligne, et mesure le comportement du traitement en flux~: latence, reprise après arrêt et lecture des alertes par Hive. Il se termine par une discussion des limites.
+
+\section{Environnement expérimental}
+Toutes les expériences ont été menées sur un seul ordinateur portable, décrit au tableau~\ref{tab:env}. Les services de la plateforme tournent dans Docker, avec une mémoire et un nombre de cœurs limités~; l'apprentissage de XGBoost et de Keras a été effectué hors des conteneurs, celui de la forêt aléatoire dans le conteneur Spark.
+
+\begin{table}[H]
+\centering
+\caption{Environnement expérimental}
+\label{tab:env}
+\begin{tabular}{p{4.2cm}p{9.8cm}}
+\toprule
+\textbf{Élément} & \textbf{Valeur} \\
+\midrule
+Processeur & Intel Core i7-11370H, 3,30~GHz, 4 cœurs physiques \\
+Mémoire de la machine & 32~Go \\
+Ressources allouées à Docker & 9,7~Gio, 4 cœurs, sous WSL2 \\
+Conteneur Spark & 2~Go, exécution locale sur 3 cœurs pour l'apprentissage \\
+Langage et bibliothèques & Python 3.13, XGBoost 3.2, scikit-learn 1.7, pandas 2.3, Keras 3.12 \\
+Plateforme & Kafka 3.7.1, Hadoop 3.3.6, Pig 0.17, Hive 4.0, Spark 3.5.3, HBase 2.5.8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Étude comparative préliminaire}
+\label{sec:preliminaire}
+Avant de fixer les trois modèles de la comparaison finale, une étude préliminaire a été menée sur le même jeu de données et les mêmes 24 variables, avec un découpage temporel 60/20/20 et un seuil maximisant le $F_1$ de validation. Elle avait deux buts~: identifier la famille de modèles la plus adaptée, et mesurer l'apport des variables calculées à partir de l'historique du porteur. Le tableau~\ref{tab:preliminaire} en présente les résultats sur sa période de test (370~478 paiements, 1~349 fraudes).
+
+\begin{table}[H]
+\centering
+\caption{Étude préliminaire~: cinq modèles sur une période de test de 370~478 paiements}
+\label{tab:preliminaire}
+\small
+\begin{tabular}{lrrrrr}
+\toprule
+\textbf{Modèle} & \textbf{AUC-PR} & \textbf{Précision} & \textbf{Rappel} & \textbf{F1} & \textbf{Fausses alertes} \\
+\midrule
+XGBoost & 0,972 & 0,953 & 0,907 & 0,930 & 60 \\
+HistGradientBoosting & 0,974 & 0,961 & 0,898 & 0,929 & 49 \\
+LightGBM & 0,972 & 0,968 & 0,886 & 0,925 & 40 \\
+Forêt aléatoire (300 arbres) & 0,940 & 0,942 & 0,854 & 0,896 & 71 \\
+GBT Spark (100 arbres) & 0,875 & 0,867 & 0,781 & 0,822 & 162 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Les bibliothèques HistGradientBoosting et forêt aléatoire sont celles de scikit-learn~; le GBT Spark a une profondeur de 5. Les trois bibliothèques de boosting de gradient sont à égalité~: leurs AUC-PR diffèrent de moins de 0,002 et leurs $F_1$ de moins de 0,005, des écarts inférieurs à la variabilité attendue sur 1~349 fraudes. XGBoost a été retenu parmi elles pour son rappel le plus élevé et pour la disponibilité de valeurs SHAP exactes. La même étude a mesuré l'apport des variables d'historique~: XGBoost entraîné sur les 11 variables qui ne décrivent que le paiement et le porteur n'obtient qu'une AUC-PR de 0,877, un rappel de 0,781 et un $F_1$ de 0,820, contre 0,972, 0,907 et 0,930 avec les 24 variables. Les comparaisons à l'historique du porteur sont donc ce qui porte le résultat. Enfin, la distance au domicile s'est révélée peu discriminante~: sa médiane est de 78~km pour les fraudes comme pour les paiements normaux, parce que le simulateur place les commerçants au hasard autour du domicile.
+
+\section{Données}
+\label{sec:donnees}
+
+\subsection{Origine et contenu}
+Les paiements proviennent du jeu public \emph{Credit Card Transactions Fraud Detection} publié sur Kaggle~\cite{shenoy2020kaggle}, généré par le simulateur Sparkov~\cite{harris2019sparkov}. Ce simulateur produit des porteurs fictifs avec un profil (sexe, date de naissance, ville et coordonnées du domicile, population de la ville, métier) et leur fait effectuer des paiements chez des commerçants de quatorze catégories, en y insérant des fraudes. Le jeu a été retenu parce qu'il contient, contrairement aux jeux anonymisés usuels réduits à des composantes principales, l'identité du porteur et l'historique complet de chacun~: c'est ce qui permet de calculer des variables par porteur. Le tableau~\ref{tab:jeu} le résume.
+
+\begin{table}[H]
+\centering
+\caption{Jeu de données utilisé}
+\label{tab:jeu}
+\begin{tabular}{lr}
+\toprule
+\textbf{Élément} & \textbf{Valeur} \\
+\midrule
+Paiements & 1~852~394 \\
+Paiements frauduleux & 9~651 (0,52~\%) \\
+Porteurs de carte & 999 \\
+Catégories de commerçants & 14 \\
+Période & 20 sept. 2024 -- 20 sept. 2026 (730 jours) \\
+Monnaie & dollar américain (USD) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Les dates d'origine ont été décalées d'un nombre fixe de jours pour couvrir septembre~2024 à septembre~2026~; ce décalage ne change ni l'ordre des paiements, ni les écarts entre eux, ni le jour de la semaine. Chaque paiement est publié dans Kafka sous la forme d'un message JSON (section~\ref{sec:contrats}). L'étiquette de fraude ne fait jamais partie du message~: elle reste dans une table séparée qui ne sert qu'à l'évaluation.
+
+\subsection{Nettoyage et contrôle par la chaîne batch}
+La chaîne batch traite l'historique complet stocké dans HDFS, organisé en trois zones~: \emph{bronze} pour les paiements tels qu'ils sont arrivés, \emph{silver} pour les paiements nettoyés, \emph{gold} pour les tables enrichies et les variables.
+
+Le script Pig lit la zone bronze, convertit les types, rejette les lignes invalides (date illisible, montant négatif, champ obligatoire manquant), supprime les doublons et repère les rafales, c'est-à-dire un nombre anormal de paiements du même client dans la même minute. Un job MapReduce recompte ensuite indépendamment les paiements et les fraudes par jour, et Hive expose les zones silver et gold sous forme de tables externes partitionnées par jour. Le tableau~\ref{tab:batch} donne les résultats de cette chaîne sur le jeu complet.
+
+\begin{table}[H]
+\centering
+\caption{Résultats de la chaîne batch sur le jeu complet}
+\label{tab:batch}
+\begin{tabular}{p{3cm}p{8cm}r}
+\toprule
+\textbf{Traitement} & \textbf{Résultat} & \textbf{Durée} \\
+\midrule
+Pig & 1~852~394 lignes lues, 1~852~394 écrites, 0 doublon, 12 paiements en rafale & 7~min~42~s \\
+MapReduce & 730 jours recomptés & 41~s \\
+Hive & 10 requêtes analytiques sur les zones silver et gold & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Le jeu ne contient ni ligne invalide ni doublon, ce qui est attendu pour des données simulées~; la chaîne reste nécessaire pour traiter les paiements simulés et importés qui, eux, peuvent en contenir. Les totaux journaliers de Pig, de MapReduce et de Hive ont été rapprochés et sont identiques~: ce recoupement par trois moteurs indépendants valide le nettoyage. Les dix requêtes Hive (volume et montant par jour, par catégorie, par canal et type de carte, part des paiements de nuit et à l'étranger, clients aux rafales les plus nombreuses, taux de paiements hors de la ville du domicile, motifs de rejet, montants extrêmes par segment, anomalies de vitesse) alimentent les statistiques du tableau de bord.
+
+\subsection{Découpage temporel}
+\label{sec:decoupage}
+Pour mesurer la qualité d'un modèle sur des paiements réellement inconnus, le jeu est découpé par date et non au hasard. Un découpage aléatoire mettrait dans l'apprentissage des paiements postérieurs à ceux du test~; les variables d'historique laisseraient alors fuir de l'information, et la mesure surestimerait la performance réelle. Les 70~\% premiers jours servent à l'apprentissage, les 15~\% suivants à la validation, les 15~\% derniers au test (tableau~\ref{tab:split}).
+
+\begin{table}[H]
+\centering
+\caption{Découpage temporel du jeu de données}
+\label{tab:split}
+\begin{tabular}{lrrrl}
+\toprule
+\textbf{Ensemble} & \textbf{Paiements} & \textbf{Fraudes} & \textbf{Part} & \textbf{Période} \\
+\midrule
+Apprentissage & 1~226~927 & 7~104 & 0,58~\% & 20/09/2024 -- 13/02/2026 \\
+Validation & 304~281 & 1~425 & 0,47~\% & 14/02/2026 -- 03/06/2026 \\
+Test & 321~186 & 1~122 & 0,35~\% & 04/06/2026 -- 20/09/2026 \\
+\midrule
+Total & 1~852~394 & 9~651 & 0,52~\% & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La part de fraudes décroît d'un ensemble à l'autre, de 0,58~\% à 0,35~\%. Ce glissement est réaliste~: un modèle en production rencontre une prévalence différente de celle de son apprentissage. Il rend aussi le test plus difficile, puisque la précision baisse mécaniquement quand la prévalence diminue. La validation sert à arrêter l'apprentissage du réseau Keras et à fixer le seuil de chaque modèle~; le test n'est utilisé qu'une fois, pour la comparaison finale. Les trois modèles utilisent exactement les mêmes lignes dans chaque ensemble, toutes issues des 999 porteurs.
+
+\subsection{Variables}
+Le tableau~\ref{tab:variables} liste les 24 variables calculées pour chaque paiement, selon les définitions de la section~\ref{sec:variables}.
+
+\begin{table}[H]
+\centering
+\caption{Les 24 variables calculées pour chaque paiement}
+\label{tab:variables}
+\small
+\begin{tabular}{p{0.6cm}p{4.3cm}p{8.8cm}}
+\toprule
+\textbf{N°} & \textbf{Variable} & \textbf{Définition} \\
+\midrule
+\multicolumn{3}{l}{\emph{Le paiement}} \\
+1 & montant & montant en USD \\
+2 & log du montant & $\ln(1+\text{montant})$ \\
+3 & heure & heure du paiement (0 à 23) \\
+4 & jour de la semaine & 0 = lundi \\
+5 & paiement de nuit & 1 si l'heure est entre 22~h et 3~h incluses \\
+6 & catégorie & catégorie du commerçant, codée de 0 à 13 \\
+7 & paiement en ligne & 1 pour les catégories de vente en ligne \\
+\multicolumn{3}{l}{\emph{Le porteur}} \\
+8 & sexe & 1 si le porteur est une femme \\
+9 & âge & âge à la date du paiement \\
+10 & population de la ville & $\ln$ de la population de la ville du domicile \\
+11 & distance au domicile & distance en km entre le domicile et le commerçant \\
+\multicolumn{3}{l}{\emph{Comparaison avec l'historique du porteur}} \\
+12 & paiements antérieurs & nombre $n$ de paiements précédents de la carte \\
+13 & montant moyen antérieur & $\mu_n$, équation~\eqref{eq:welford} \\
+14 & dispersion antérieure & $\sigma_n$, équation~\eqref{eq:welford} \\
+15 & rapport au montant habituel & $r$, équation~\eqref{eq:ecart} \\
+16 & écart réduit & $z$, équation~\eqref{eq:ecart} \\
+17 & temps depuis le dernier paiement & $\ln(1+\Delta t)$, en secondes \\
+18 & distance inhabituelle & distance au domicile $-$ distance moyenne antérieure \\
+19 & habitude de la catégorie & part des paiements antérieurs dans cette catégorie \\
+20 & paiements de la dernière heure & $N_{1h}$ \\
+21 & montant de la dernière heure & $S_{1h}$ \\
+22 & paiements des dernières 24~h & $N_{24h}$ \\
+23 & montant des dernières 24~h & $S_{24h}$ \\
+24 & rapport aux dernières 24~h & $\rho_{24h}$, équation~\eqref{eq:rho24} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Lorsqu'une valeur n'existe pas, par exemple l'écart-type pour le premier paiement d'un porteur, elle est laissée manquante~: XGBoost la traite nativement, la forêt Spark la remplace par $-1$, et le réseau Keras par la moyenne d'apprentissage.
+
+\section{Configuration et apprentissage des modèles}
+\label{sec:config}
+Le tableau~\ref{tab:config} donne la configuration des trois modèles. Les hyperparamètres de XGBoost et de la forêt ont été fixés à partir de l'étude préliminaire~; ceux du réseau ont été choisis pour rester entraînables en environ une minute sur processeur.
+
+\begin{table}[H]
+\centering
+\caption{Configuration des trois modèles}
+\label{tab:config}
+\small
+\begin{tabular}{p{2.8cm}p{7.6cm}p{2.6cm}}
+\toprule
+\textbf{Modèle} & \textbf{Configuration} & \textbf{Apprentissage} \\
+\midrule
+XGBoost & 400 arbres, taux d'apprentissage 0,08, profondeur maximale 6, sous-échantillonnage des lignes et des colonnes 0,9, construction par histogrammes & hors conteneur \\
+Forêt aléatoire Spark & 100 arbres, profondeur maximale 12, $\sqrt{24}$ variables par coupure, au moins 5 lignes par feuille & 431~s (Spark, 3 cœurs) \\
+Keras & couches 128--64, ReLU, abandon 0,2, Adam (taux $10^{-3}$), lots de 4~096 lignes, arrêt précoce sur l'AUC-PR de validation (patience 4) & 68~s (30 époques) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La forêt Spark a été entraînée pendant que le traitement en flux était suspendu, pour libérer la mémoire du conteneur. La figure~\ref{fig:keras-loss} montre l'évolution de la perte~\eqref{eq:bce} du réseau Keras sur les 1~226~927 paiements d'apprentissage et les 304~281 paiements de validation.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{figures/keras_loss.png}
+\caption{Perte d'apprentissage et de validation du réseau Keras par époque}
+\label{fig:keras-loss}
+\end{figure}
+
+La perte de validation passe de 0,0107 à la première époque à 0,0031 à la trentième, son minimum étant atteint à l'époque~28. La perte d'apprentissage, d'abord plus élevée (0,0357 à la première époque) parce qu'elle est calculée avec l'abandon actif, rejoint la perte de validation (0,0032 contre 0,0031 à la dernière époque). Les deux courbes restent proches jusqu'au bout~: le réseau ne sur-apprend pas sur cette durée. L'arrêt précoce ne s'est pas déclenché avant la limite de 30 époques, ce qui suggère qu'un apprentissage plus long aurait pu améliorer légèrement le réseau.
+
+\section{Résultats sur l'ensemble de validation}
+Sur la validation, XGBoost atteint une AUC-PR de 0,9758 et Keras de 0,9547. Au seuil défini par l'équation~\eqref{eq:seuil}, XGBoost détecte 1~283 des 1~425 fraudes de validation avec 26 fausses alertes. Les seuils obtenus sont 0,2891 pour XGBoost, 0,1763 pour Keras et 0,1480 pour la forêt aléatoire~; le seuil de gravité haute de XGBoost est de 0,8176. Ces seuils sont ensuite appliqués tels quels au test.
+
+\section{Résultats sur l'ensemble de test}
+\label{sec:resultats-test}
+Les trois modèles ont été évalués une seule fois sur les 321~186 paiements de test, dont 1~122 fraudes. Le tableau~\ref{tab:resultats} présente les résultats au seuil fixé sur la validation.
+
+\begin{table}[H]
+\centering
+\caption{Résultats des trois modèles sur l'ensemble de test (321~186 paiements, 1~122 fraudes)}
+\label{tab:resultats}
+\small
+\begin{tabular}{lrrrrrr}
+\toprule
+\textbf{Modèle} & \textbf{AUC-PR} & \textbf{Rappel} & \textbf{Précision} & \textbf{F1} & \textbf{Fausses al.} & \textbf{Al. / 1~000} \\
+\midrule
+\textbf{XGBoost} & \textbf{0,974} & \textbf{89,5~\%} & \textbf{97,6~\%} & \textbf{0,934} & \textbf{25} & 3,20 \\
+Keras & 0,944 & 88,0~\% & 92,8~\% & 0,903 & 77 & 3,31 \\
+Forêt Spark & 0,909 & 88,2~\% & 71,3~\% & 0,789 & 399 & 4,32 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Sur l'AUC-PR, critère principal, XGBoost est premier (0,974), devant Keras (0,944) et la forêt aléatoire (0,909). Le rappel est proche pour les trois modèles, entre 88,0 et 89,5~\%~: c'est attendu, puisque les seuils visent tous 90~\% de rappel sur la validation, et la légère baisse sur le test traduit le glissement de prévalence. L'écart se joue sur la précision~: 97,6~\% des alertes de XGBoost sont de vraies fraudes, contre 92,8~\% pour Keras et 71,3~\% pour la forêt. À rappel quasi égal, la forêt aléatoire produit seize fois plus de fausses alertes que XGBoost (399 contre 25), et Keras trois fois plus (77). Le $F_1$, qui combine les deux, donne le même classement. Sur la base du critère principal retenu, XGBoost a été choisi comme modèle de production~; il l'emporte aussi sur toutes les métriques secondaires.
+
+Le tableau~\ref{tab:confusion} détaille les matrices de confusion.
+
+\begin{table}[H]
+\centering
+\caption{Matrices de confusion sur l'ensemble de test (1~122 fraudes, 320~064 paiements légitimes)}
+\label{tab:confusion}
+\begin{tabular}{lrrrr}
+\toprule
+\textbf{Modèle} & \textbf{Détectées} & \textbf{Manquées} & \textbf{Fausses alertes} & \textbf{Légitimes non signalés} \\
+\midrule
+XGBoost & 1~004 & 118 & 25 & 320~039 \\
+Keras & 987 & 135 & 77 & 319~987 \\
+Forêt aléatoire & 990 & 132 & 399 & 319~665 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Les courbes précision--rappel de la figure~\ref{fig:pr} confirment le classement sur l'ensemble des seuils, et pas seulement au seuil retenu~: la courbe de XGBoost domine les deux autres presque partout. Aux rappels élevés, la courbe de la forêt aléatoire se situe nettement sous les deux autres, ce qui explique ses nombreuses fausses alertes au seuil retenu.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\textwidth]{figures/pr_curves_test.png}
+\caption{Courbes précision--rappel des trois modèles sur l'ensemble de test, avec le point du seuil retenu}
+\label{fig:pr}
+\end{figure}
+
+\section{Analyse des résultats de XGBoost}
+
+\subsection{Variables les plus utilisées}
+La figure~\ref{fig:importance} présente la part du gain total apportée par chaque variable dans les arbres de XGBoost, c'est-à-dire la réduction de perte cumulée sur toutes les coupures qu'elle commande.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.78\textwidth]{figures/xgb_importance.png}
+\caption{Importance des variables dans XGBoost (part du gain total, douze premières)}
+\label{fig:importance}
+\end{figure}
+
+Trois variables concentrent près de la moitié du gain~: le paiement de nuit (19,1~\%), le montant (18,1~\%) et le montant des dernières 24~heures (11,9~\%). Viennent ensuite la catégorie (8,6~\%) et le montant de la dernière heure (8,1~\%). Ce classement correspond au mode opératoire des fraudes du simulateur~: des montants élevés, concentrés sur une courte période, souvent la nuit et dans certaines catégories. Les variables de fenêtre ($S_{24h}$, $S_{1h}$, $\rho_{24h}$, $N_{24h}$) totalisent près de 30~\% du gain, ce qui confirme le résultat de l'étude préliminaire sur l'apport de l'historique du porteur. Cette mesure globale complète les valeurs SHAP, qui expliquent chaque paiement individuellement.
+
+\subsection{Sensibilité au seuil}
+Le seuil retenu fixe un compromis entre fraudes manquées et fausses alertes. Le tableau~\ref{tab:seuils} montre ce compromis pour XGBoost sur le test.
+
+\begin{table}[H]
+\centering
+\caption{Effet du seuil de XGBoost sur l'ensemble de test}
+\label{tab:seuils}
+\begin{tabular}{rrrrrr}
+\toprule
+\textbf{Seuil} & \textbf{Alertes} & \textbf{Détectées} & \textbf{Fausses alertes} & \textbf{Rappel} & \textbf{Précision} \\
+\midrule
+0,10 & 1~108 & 1~041 & 67 & 92,8~\% & 94,0~\% \\
+0,20 & 1~052 & 1~015 & 37 & 90,5~\% & 96,5~\% \\
+\textbf{0,2891} & \textbf{1~029} & \textbf{1~004} & \textbf{25} & \textbf{89,5~\%} & \textbf{97,6~\%} \\
+0,50 & 986 & 976 & 10 & 87,0~\% & 99,0~\% \\
+0,8176 & 898 & 895 & 3 & 79,8~\% & 99,7~\% \\
+0,90 & 864 & 862 & 2 & 76,8~\% & 99,8~\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Abaisser le seuil à 0,10 détecterait 37 fraudes de plus au prix de 42 fausses alertes supplémentaires~; le relever à 0,50 diviserait les fausses alertes par 2,5 mais laisserait passer 28 fraudes de plus. Au seuil de gravité haute (0,8176), 898 alertes sont émises, dont seulement 3 fausses~: un analyste qui ne traiterait que ces alertes aurait une précision de 99,7~\%, tout en couvrant 79,8~\% des fraudes. Les 1~029 alertes émises au seuil retenu sont exactement celles que le traitement en flux a écrites dans HBase lors du rejeu de la période de test (section~\ref{sec:hive}).
+
+\subsection{Fraudes de montant élevé}
+Les fraudes de montant élevé sont les plus coûteuses. Sur les 149 fraudes de test d'au moins 1~000~USD, XGBoost en détecte 96,6~\%, Keras 98,0~\% et la forêt aléatoire 98,0~\%. Les trois modèles traitent donc correctement les fraudes de grand montant présentes dans le domaine d'apprentissage~; les fraudes manquées sont surtout des fraudes de petit montant, plus proches du comportement habituel des porteurs.
+
+\section{Étude de cas~: un paiement extrême noté 0~\% par Keras}
+\label{sec:cas-extrapolation}
+Lors des essais de la page de simulation, un paiement de 4~000,53~USD effectué à 23~h~45 par un porteur dont le montant moyen est d'environ 98~USD a reçu un score de 96,84~\% du traitement en flux. Noté par les trois modèles, il a obtenu 74,69~\% de XGBoost, 43,18~\% de la forêt aléatoire, mais 0,00~\% de Keras. Ce désaccord a été examiné.
+
+Une erreur de calcul a d'abord été écartée~: le score du réseau tel qu'il est exécuté par le tableau de bord diffère de celui du modèle Keras d'origine de moins de $10^{-7}$ sur ce paiement. Les variables du paiement ont ensuite été comparées aux valeurs vues à l'apprentissage (tableau~\ref{tab:extrapolation}).
+
+\begin{table}[H]
+\centering
+\caption{Variables du paiement extrême comparées à l'apprentissage}
+\label{tab:extrapolation}
+\begin{tabular}{p{5.5cm}p{8cm}}
+\toprule
+\textbf{Variable} & \textbf{Position par rapport à l'apprentissage} \\
+\midrule
+rapport aux dernières 24~h & 86 écarts-types au-dessus de la moyenne \\
+montant & 24,8 écarts-types au-dessus de la moyenne \\
+rapport au montant habituel & 40,7 \\
+temps depuis le dernier paiement & 15,9, au-delà du maximum d'apprentissage (14,1) \\
+distance au domicile & 0, en dessous du minimum d'apprentissage \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Plusieurs variables se situent très en dehors du domaine d'apprentissage. Comme l'explique la section~\ref{sec:extrapolation}, le réseau ReLU prolonge linéairement sa dernière tendance, ce qui conduit ici à une probabilité presque nulle, alors que les arbres saturent à la valeur de leur feuille extrême. Pour vérifier cette explication, toutes les variables du paiement ont été ramenées dans l'intervalle observé à l'apprentissage~: Keras donne alors 7,86~\% et XGBoost 76,95~\%. Le score de XGBoost ne change presque pas, celui de Keras redevient positif.
+
+Ce cas reste marginal, puisque les fraudes de montant élevé du test sont bien détectées par Keras (98,0~\%). Il justifie néanmoins deux décisions~: utiliser un modèle à arbres en production, et borner les entrées du réseau à l'intervalle d'apprentissage avant tout usage en direct.
+
+\section{Équivalence entre production et hors ligne}
+\label{sec:equivalence}
+Le modèle XGBoost exécuté par le traitement en flux est le même fichier que celui évalué hors ligne, mais les variables y sont calculées en flux, paiement par paiement, à partir de l'état stocké dans HBase. Pour vérifier que ce calcul donne les mêmes scores, toute la période de test a été rejouée dans Kafka à 200 paiements par seconde, en 1~571~s, après réinitialisation de l'état des porteurs à la date de début du test.
+
+Le traitement a noté les 321~186 paiements, sans en manquer aucun. L'AUC-PR mesurée en direct est de 0,9745, avec 1~004 fraudes détectées et 25 fausses alertes, comme hors ligne. Le plus grand écart entre le score en direct et le score hors ligne d'un même paiement est de $5\times10^{-10}$, c'est-à-dire l'erreur d'arrondi des nombres flottants. Le partage du code de calcul des variables entre l'apprentissage et la production supprime donc tout écart entre les deux, ce qui valide la règle de la section~\ref{sec:variables}.
+
+\section{Mesures du traitement en temps réel}
+
+\subsection{Latence de bout en bout}
+La latence a été mesurée sur 300 paiements simulés envoyés à 5 par seconde, dont 15~\% ressemblant à des fraudes, avec un traitement sans retard accumulé et un déclenchement des micro-lots chaque seconde. Les paiements simulés portent un identifiant reconnaissable, ce qui les exclut des indicateurs du tableau de bord. Le tableau~\ref{tab:latence} donne la durée entre l'envoi du paiement et chaque étape.
+
+\begin{table}[H]
+\centering
+\caption{Latence entre l'envoi d'un paiement et chaque étape (300 paiements)}
+\label{tab:latence}
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Étape} & \textbf{Médiane} & \textbf{95\textsuperscript{e} centile} & \textbf{Maximum} \\
+\midrule
+Paiement noté (réponse dans Kafka) & 2,8~s & 6,0~s & 9,1~s \\
+Alerte écrite dans HBase & 2,7~s & 6,9~s & 8,7~s \\
+Alerte visible dans l'API & 2,8~s & 6,9~s & 8,7~s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Les 300 paiements ont été notés et les 25 alertes produites ont toutes atteint l'API, 23 d'entre elles en moins de 5~s. La médiane, 2,8~s, respecte l'objectif de 5~s~; le 95\textsuperscript{e} centile, 6,9~s, ne le respecte pas. La cause tient au fonctionnement par micro-lots~: un paiement qui arrive juste après le début d'un lot attend la fin de ce lot puis le traitement du suivant. Sur la machine utilisée, un lot comprenant la lecture des états dans HBase prend de 1 à 3~s. L'écart entre l'écriture dans HBase et la visibilité dans l'API est négligeable~: l'API lit directement la table des alertes récentes.
+
+\subsection{Reprise après arrêt}
+Pour vérifier qu'un arrêt ne perd ni ne double aucun paiement, 1~500 paiements simulés ont été envoyés à 20 par seconde. Le traitement a été arrêté à 20~s puis relancé à 50~s, pendant que les paiements continuaient d'arriver. L'essai a été réalisé deux fois~: avec un arrêt normal par l'API de commande, puis avec un arrêt brutal du processus Spark (tableau~\ref{tab:reprise}).
+
+\begin{table}[H]
+\centering
+\caption{Reprise après arrêt du traitement en flux (1~500 paiements)}
+\label{tab:reprise}
+\begin{tabular}{lrrrrr}
+\toprule
+\textbf{Arrêt} & \textbf{Envoyés} & \textbf{Notés} & \textbf{Perdus} & \textbf{Notés deux fois} & \textbf{Rattrapage} \\
+\midrule
+Normal & 1~500 & 1~500 & 0 & 0 & 91~s \\
+Brutal & 1~500 & 1~500 & 0 & 0 & 91~s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Dans les deux cas, le traitement est reparti de son point de reprise sur HDFS et a noté les quelque 590 paiements accumulés dans Kafka pendant l'arrêt, sans en perdre ni en noter deux fois~; le compteur de paiements notés a augmenté exactement de 1~500. L'arrêt brutal ne laisse aucune trace~: le point de reprise n'est validé qu'après l'écriture complète d'un lot, et un lot interrompu est simplement rejoué, ses doublons éventuels étant éliminés par le dédoublonnage sur l'identifiant de transaction.
+
+\subsection{Lecture des alertes par Hive}
+\label{sec:hive}
+Une table externe Hive a été déclarée sur la table HBase des alertes, avec le gestionnaire de stockage HBase, et une vue en simplifie l'usage. Elle permet d'interroger en SQL les alertes produites en direct, sans les copier. Après le rejeu de la période de test, trois comptages indépendants ont été comparés (tableau~\ref{tab:hive-hbase}).
+
+\begin{table}[H]
+\centering
+\caption{Nombre d'alertes selon trois sources après le rejeu de la période de test}
+\label{tab:hive-hbase}
+\begin{tabular}{lr}
+\toprule
+\textbf{Source} & \textbf{Alertes} \\
+\midrule
+Hive (table externe sur HBase) & 1~029 \\
+Balayage direct de la table HBase & 1~029 \\
+Sujet Kafka des alertes & 1~029 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Les trois comptages sont égaux, et égaux au nombre d'alertes attendu hors ligne au seuil retenu (tableau~\ref{tab:seuils}). Hive lit donc bien les alertes en direct, et les deux chemins de l'architecture partagent les mêmes données sans duplication. Hive n'étant pas nécessaire au chemin temps réel, il a été démarré pour cette vérification puis arrêté, car il occupe environ 1~Go de mémoire.
+
+\section{Compromis computationnels}
+Le tableau~\ref{tab:compromis} résume les coûts des trois modèles et justifie le choix de déploiement.
+
+\begin{table}[H]
+\centering
+\caption{Compromis entre les trois modèles}
+\label{tab:compromis}
+\small
+\begin{tabular}{p{3cm}p{3.4cm}p{3.6cm}p{3.6cm}}
+\toprule
+\textbf{Critère} & \textbf{XGBoost} & \textbf{Keras} & \textbf{Forêt Spark} \\
+\midrule
+AUC-PR (test) & 0,974 & 0,944 & 0,909 \\
+Fausses alertes & 25 & 77 & 399 \\
+Apprentissage & hors conteneur & 68~s sur processeur & 431~s sur 3 cœurs \\
+Exécution dans le flux & oui, dans Spark & non, pas de TensorFlow dans l'image Spark & possible, non retenue \\
+Hors domaine & sature & peut extrapoler à tort & sature \\
+Explication & SHAP exact & occlusion approchée & décomposition exacte \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+XGBoost cumule la meilleure qualité, l'exécution la plus simple dans le flux et une explication exacte. Le réseau Keras reste un bon second en qualité, mais il ne peut pas être exécuté dans l'image Spark sans y ajouter TensorFlow, et son comportement hors domaine impose une précaution supplémentaire. La forêt Spark, bien qu'intégrée nativement à la plateforme, produit trop de fausses alertes pour un usage opérationnel.
+
+\section{Discussion et limites scientifiques}
+\label{sec:discussion}
+\paragraph{Données synthétiques.} Les scores obtenus sont élevés et doivent être lus avec prudence. Les fraudes du simulateur suivent des schémas plus réguliers que les fraudes réelles, en particulier des montants très supérieurs aux habitudes du porteur, concentrés la nuit. Les résultats mesurent la capacité des modèles à exploiter ces schémas, pas leur performance attendue sur des paiements bancaires réels, où les fraudeurs imitent le comportement des porteurs et où les étiquettes arrivent avec retard.
+
+\paragraph{Un seul découpage, sans intervalle de confiance.} Les résultats reposent sur un seul découpage temporel. Avec 1~122 fraudes de test, des écarts de l'ordre de 0,005 d'AUC-PR ne sont pas significatifs~; en revanche, les écarts observés entre XGBoost et les deux autres modèles (0,030 et 0,065 d'AUC-PR, et un facteur 3 à 16 sur les fausses alertes) dépassent largement cette marge.
+
+\paragraph{Réglage inégal des modèles.} XGBoost a bénéficié de l'étude préliminaire, alors que le réseau Keras et la forêt Spark n'ont pas fait l'objet d'une recherche d'hyperparamètres systématique. Une partie de l'écart pourrait donc se réduire avec un réglage plus poussé.
+
+\paragraph{Latence.} Le 95\textsuperscript{e} centile de 6,9~s dépasse l'objectif de 5~s. Il s'agit d'une limite du mode micro-lots sur une seule machine, non du modèle, dont le temps de calcul est négligeable devant celui de la lecture des états.
+
+\section*{Conclusion du chapitre}
+Avec la même règle de seuil et les mêmes données, XGBoost obtient une AUC-PR de 0,974 et 25 fausses alertes sur 321~186 paiements de test, contre 0,944 et 77 pour Keras et 0,909 et 399 pour la forêt aléatoire Spark. Il donne en production exactement les mêmes scores qu'hors ligne. Le traitement en flux note un paiement en 2,8~s en médiane, reprend sans perte ni doublon après un arrêt brutal, et ses alertes sont lisibles par Hive. Le chapitre suivant présente la mise en œuvre de l'interface, sa validation et le scénario de démonstration.

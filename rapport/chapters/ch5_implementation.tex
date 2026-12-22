@@ -1,0 +1,166 @@
+\chapter{Mise en œuvre, validation et démonstration}
+\label{ch:implementation}
+
+\section*{Introduction du chapitre}
+Ce chapitre présente l'interface de programmation qui expose les données du système, le tableau de bord de l'analyste, la suite de tests automatisés qui valide le code, puis le scénario de démonstration. Les numéros de carte sont masqués dans toutes les captures~: seuls les quatre derniers chiffres apparaissent.
+
+\section{Interface de programmation}
+\label{sec:api}
+Une API REST écrite avec FastAPI est l'unique point d'accès aux données pour le tableau de bord~: celui-ci n'interroge jamais HBase, Hive ou Kafka directement. Ce découplage permet de changer le stockage sans modifier l'interface, et de valider chaque réponse par un schéma typé. Le tableau~\ref{tab:api} en présente les principaux points d'accès.
+
+\begin{table}[H]
+\centering
+\caption{Principaux points d'accès de l'API}
+\label{tab:api}
+\small
+\begin{tabular}{p{5.2cm}p{9cm}}
+\toprule
+\textbf{Point d'accès} & \textbf{Rôle} \\
+\midrule
+indicateurs & volume du jour, alertes, taux d'alerte, montant signalé \\
+alertes & dernières alertes, filtrables par gravité \\
+historique d'un client & paiements et alertes d'un porteur, par balayage de préfixe HBase \\
+indicateurs batch & résultats des requêtes Hive \\
+modèle et courbe précision--rappel & version, seuils, métriques et courbe du modèle en production \\
+état de la chaîne & état de chaque composant (Kafka, HDFS, HBase, Spark, Hive) \\
+flux d'alertes & nouvelles alertes poussées en continu au tableau de bord \\
+évaluation & comparaison des alertes aux étiquettes pendant un rejeu \\
+commandes & démarrage et arrêt du traitement en flux, du rejeu, du simulateur et des jobs batch \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Les points de commande n'exécutent qu'une liste fixe d'actions, sans paramètre libre transmis au système~: le tableau de bord peut piloter la démonstration sans exposer le moteur Docker.
+
+\section{Tableau de bord}
+\label{sec:dashboard}
+Le tableau de bord est l'interface de l'analyste et le support de la démonstration. Il a été développé avec Streamlit et lit toutes ses données par l'API.
+
+\subsection{Organisation des pages}
+Le tableau de bord a été développé avec Streamlit et lit toutes ses données par l'API décrite à la section~\ref{sec:api}. Ses pages sont regroupées en cinq rubriques~:
+\begin{itemize}
+  \item suivi en direct~: vue d'ensemble, recherche d'un client, qualité des alertes~;
+  \item chaîne~: état des composants, jobs batch, statistiques de paiement~;
+  \item modèles~: comparaison des trois modèles, prédiction sur un paiement~;
+  \item simulation et import~: saisie de paiements simulés, import d'un jeu étiqueté~;
+  \item démonstration~: commandes de démarrage et d'arrêt des traitements.
+\end{itemize}
+Les paiements simulés ou importés sont marqués comme tels et exclus des indicateurs principaux, pour ne pas fausser les mesures.
+
+\subsection{Suivi en direct}
+La vue d'ensemble (figure~\ref{fig:dash-overview}) affiche les indicateurs du jour et la liste des dernières alertes, mise à jour en continu, avec pour chacune le montant, le score et la gravité.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/dash_overview.png}
+\caption{Vue d'ensemble~: indicateurs et dernières alertes}
+\label{fig:dash-overview}
+\end{figure}
+
+La page de qualité des alertes (figure~\ref{fig:dash-check}) compare, pendant un rejeu, les alertes produites aux étiquettes connues~: elle affiche le nombre d'alertes qui étaient de vraies fraudes et le nombre de fausses alertes.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/dash_check.png}
+\caption{Qualité des alertes pendant un rejeu}
+\label{fig:dash-check}
+\end{figure}
+
+\subsection{Recherche d'un client}
+La recherche accepte le nom du porteur, les quatre derniers chiffres de la carte ou l'identifiant interne du client. La page affiche la carte du porteur avec son profil, puis la liste de ses paiements, filtrable par période, montant, décision et origine (paiement réel ou simulé), comme le montre la figure~\ref{fig:dash-client}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/dash_client_list.png}
+\caption{Recherche d'un client~: carte, profil et paiements filtrables}
+\label{fig:dash-client}
+\end{figure}
+
+Un clic sur un paiement ouvre son détail~: montant, date, score, décision et variables qui ont le plus pesé. Un bouton permet de le noter avec les trois modèles comparés et d'afficher côte à côte leurs scores et leurs explications (figure~\ref{fig:dash-client-predict}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/dash_client_predict.png}
+\caption{Détail d'un paiement et prédiction par les trois modèles}
+\label{fig:dash-client-predict}
+\end{figure}
+
+\subsection{Chaîne et modèles}
+La page de la chaîne (figure~\ref{fig:dash-pipeline}) représente les composants, de Kafka au tableau de bord, avec l'état de chacun, ce qui permet de voir d'un coup d'œil si un service est arrêté.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/dash_pipeline.png}
+\caption{État des composants de la chaîne}
+\label{fig:dash-pipeline}
+\end{figure}
+
+La page de comparaison des modèles (figure~\ref{fig:dash-models}) reprend les résultats du chapitre~\ref{ch:experimentation}~: métriques sur l'ensemble de test, matrices de confusion et courbes précision--rappel.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/dash_models.png}
+\caption{Comparaison des trois modèles sur l'ensemble de test}
+\label{fig:dash-models}
+\end{figure}
+
+La page de prédiction (figure~\ref{fig:dash-prediction}) permet de choisir un paiement de test et d'obtenir le score de chacun des trois modèles avec ses variables explicatives.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/dash_prediction.png}
+\caption{Prédiction d'un paiement par les trois modèles}
+\label{fig:dash-prediction}
+\end{figure}
+
+\subsection{Simulation de paiements}
+La page de simulation permet de saisir un paiement pour un porteur choisi et de l'envoyer dans Kafka. Il traverse alors toute la chaîne comme un paiement réel~; la page affiche le score obtenu en direct, puis les scores des trois modèles sur le même paiement (figure~\ref{fig:dash-simulate}). C'est par cette page qu'a été observé le cas d'extrapolation décrit à la section~\ref{sec:cas-extrapolation}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/dash_simulate_scores.png}
+\caption{Résultat d'un paiement simulé~: score en direct et scores des trois modèles}
+\label{fig:dash-simulate}
+\end{figure}
+
+
+\section{Suite de tests automatisés}
+\label{sec:tests}
+Le code est couvert par une suite de 50 tests automatisés, répartis en six groupes (tableau~\ref{tab:tests}).
+
+\begin{table}[H]
+\centering
+\caption{Suite de tests automatisés}
+\label{tab:tests}
+\begin{tabular}{p{3.6cm}rp{9.2cm}}
+\toprule
+\textbf{Groupe} & \textbf{Tests} & \textbf{Ce qui est vérifié} \\
+\midrule
+Calcul des variables & 17 & premier paiement d'un porteur, rafales, bornes des fenêtres de 1~h et 24~h, invariance au découpage en lots, aller-retour de l'état par HBase, rejet des paiements invalides ou désordonnés \\
+Scoring & 11 & dédoublonnage, retraitement d'un lot sans effet, rejet sans exception d'un champ invalide, clés de ligne triées de la plus récente à la plus ancienne, motifs d'alerte \\
+API & 11 & réponses et schémas des points d'accès \\
+Données du tableau de bord & 6 & mise en forme des alertes et de leurs motifs, niveaux de risque \\
+Import d'un jeu & 3 & contrôle du fichier, signalement des lignes invalides, calcul des métriques \\
+Pages du tableau de bord & 2 & vue d'ensemble et recherche d'un client exécutées sans erreur \\
+\midrule
+Total & 50 & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Lors de la dernière exécution, 49 tests ont réussi. Le test restant vérifie l'état de la chaîne en interrogeant le NameNode HDFS depuis la machine hôte~; il échoue lorsque cette adresse n'est pas configurée hors des conteneurs, ce qui relève de l'environnement d'exécution et non du code. Les tests du calcul des variables sont les plus importants~: ils garantissent que le même code donne les mêmes valeurs hors ligne et en direct, condition de l'équivalence mesurée au chapitre~\ref{ch:experimentation}. Ils sont complétés par les vérifications de bout en bout de ce même chapitre (rejeu complet, latence, reprise, Hive sur HBase), exécutées sur le système complet.
+
+\section{Scénario de démonstration}
+\label{sec:demo}
+La démonstration suit un parcours de quatre à cinq minutes, détaillé en annexe~\ref{ann:demo}~:
+\begin{enumerate}
+  \item vérifier sur la page de la chaîne que tous les composants sont actifs~;
+  \item lancer le rejeu de la période de test et montrer les alertes qui arrivent dans la vue d'ensemble~;
+  \item saisir un paiement suspect dans la page de simulation et suivre son score en direct~;
+  \item retrouver le porteur par son nom, ouvrir le paiement et lancer la prédiction des trois modèles~;
+  \item montrer la comparaison des modèles et la qualité des alertes pendant le rejeu.
+\end{enumerate}
+Avant la démonstration, les conteneurs sont démarrés, l'état des porteurs est réinitialisé à la date de début du test et le traitement en flux est lancé, de sorte que le premier lot, plus lent, est passé avant que l'auditoire ne regarde l'écran. En cas d'incident, les captures de ce chapitre et de l'annexe servent de support de secours.
+
+\section*{Conclusion du chapitre}
+L'API isole l'interface du stockage, le tableau de bord rend visibles les trois couches du système, et la suite de 50 tests garantit en particulier l'identité du calcul des variables hors ligne et en direct. Le scénario de démonstration montre en quelques minutes le parcours complet d'un paiement, de Kafka à la prédiction des trois modèles.

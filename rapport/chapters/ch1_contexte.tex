@@ -1,0 +1,85 @@
+\chapter{Contexte général du projet}
+\label{ch:contexte}
+
+\section*{Introduction du chapitre}
+Ce chapitre situe le projet~: le problème de la fraude à la carte, les limites d'une détection en différé, la question à laquelle le projet répond, ses objectifs mesurables, ce qui est explicitement exclu et l'organisation du groupe.
+
+\section{La fraude à la carte bancaire}
+La fraude à la carte regroupe les paiements effectués sans l'accord du porteur~: carte volée ou perdue, numéro de carte copié et utilisé en ligne, ou prise de contrôle du compte. Elle se manifeste rarement par un paiement isolé~: le fraudeur cherche à utiliser la carte le plus possible avant qu'elle ne soit bloquée, ce qui produit des rafales de paiements rapprochés, souvent en ligne, souvent la nuit, pour des montants inhabituels pour ce porteur.
+
+Deux propriétés de ce phénomène orientent tout le projet. D'abord, la fraude se reconnaît par rapport au porteur~: un paiement de 500~USD est banal pour un client et très suspect pour un autre. Le système doit donc connaître l'historique de chaque client au moment où il note un paiement. Ensuite, la valeur d'une détection décroît avec le temps~: une alerte levée trois secondes après le paiement permet de bloquer les paiements suivants de la rafale, une alerte levée le lendemain ne sert plus qu'à rembourser.
+
+\section{Limites d'une détection en différé}
+Une approche classique consiste à charger les paiements de la journée dans un entrepôt, puis à exécuter un modèle la nuit. Elle a l'avantage de la simplicité, mais elle laisse passer toute la rafale. À l'inverse, des règles fixes appliquées en temps réel (montant supérieur à un seuil, paiement à l'étranger) réagissent vite mais ne tiennent pas compte du porteur et produisent beaucoup de fausses alertes. Le tableau~\ref{tab:approches} résume ces approches et la position du projet.
+
+\begin{table}[H]
+  \centering
+  \caption{Approches de détection et position du projet}
+  \label{tab:approches}
+  \begin{tabular}{p{3.6cm}p{5cm}p{5.2cm}}
+    \toprule
+    \textbf{Approche}                                        & \textbf{Principale limite}                                    & \textbf{Apport du projet} \\
+    \midrule
+    Modèle exécuté en batch la nuit                          & Délai de plusieurs heures, la rafale passe                    & Scoring de chaque paiement en quelques secondes \\
+    Règles fixes en temps réel                               & Ignorent l'historique du porteur, beaucoup de fausses alertes & 24 variables calculées par porteur à partir de son historique \\
+    Modèle entraîné hors ligne et réécrit pour la production & Écart entre le modèle évalué et celui qui tourne              & Même code de variables hors ligne et en direct, écart mesuré à $5\times10^{-10}$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Problématique et objectifs}
+La question à laquelle répond le projet est la suivante~:
+
+\begin{center}
+  \fbox{\parbox{0.88\linewidth}{\centering\itshape Comment construire, avec les outils Big Data du module et sur une seule machine, une chaîne qui note chaque paiement à partir de l'historique de son porteur et signale les fraudes en moins de cinq secondes, avec un modèle dont la qualité est mesurée sur des données jamais vues~?}}
+\end{center}
+
+L'objectif principal est une démonstration de bout en bout~: un paiement envoyé dans Kafka doit apparaître comme alerte (ou non) dans le tableau de bord. Les objectifs spécifiques, fixés dans le plan de projet avant le développement, sont les suivants~:
+\begin{itemize}
+  \item faire jouer à chaque outil du module (HDFS, YARN, MapReduce, Pig, Hive, HBase, Spark, Kafka) un rôle précis dans la chaîne, et comparer le modèle retenu à un réseau de neurones Keras~;
+  \item afficher un paiement envoyé dans Kafka comme alerte, ou non, en moins de 5~secondes~;
+  \item atteindre un rappel d'au moins 0,80 sur la classe fraude, avec une précision mesurée et justifiée par l'AUC-PR et le F1~;
+  \item comparer le modèle principal à une variante Keras, sur les mêmes données~;
+  \item tenir une démonstration complète en moins de 10~minutes.
+\end{itemize}
+
+Le tableau~\ref{tab:criteres} met en regard chaque critère chiffré et le résultat obtenu, établi au chapitre~\ref{ch:experimentation}.
+
+\begin{table}[H]
+  \centering
+  \caption{Critères de réussite et résultats obtenus}
+  \label{tab:criteres}
+  \small
+  \begin{tabular}{p{4.6cm}p{2.6cm}p{4.4cm}p{1.8cm}}
+    \toprule
+    \textbf{Critère}                             & \textbf{Cible} & \textbf{Résultat}                                        & \textbf{Atteint} \\
+    \midrule
+    Rappel sur la classe fraude                  & $\ge 0{,}80$   & 0,895 (XGBoost, test)                                    & oui \\
+    Délai de l'envoi à l'alerte                  & $< 5$~s        & 2,8~s en médiane, 6,9~s au 95\textsuperscript{e} centile & en médiane \\
+    Comparaison avec Keras sur les mêmes données & réalisée       & 3 modèles sur 321~186 paiements                          & oui \\
+    Perte ou doublon après un arrêt              & aucun          & 0 perdu, 0 doublon                                       & oui \\
+    Écart production / hors ligne                & négligeable    & $5\times10^{-10}$                                        & oui \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Non-buts explicites}
+Pour garder un périmètre maîtrisable, plusieurs points ont été exclus dès le départ~:
+\begin{itemize}
+  \item aucune connexion à une vraie banque ni à un réseau de paiement~: les paiements proviennent d'un jeu public simulé, rejoué ou saisi dans le tableau de bord~;
+  \item aucune donnée réelle de client~; les numéros de carte affichés sont masqués~;
+  \item aucun blocage automatique de carte~: le système signale, l'analyste décide~;
+  \item aucun déploiement dans le cloud ni sur une grappe de plusieurs machines~: tout tourne en local sur Docker, sous WSL2~;
+  \item aucun réapprentissage automatique en production~: les modèles sont entraînés hors ligne puis chargés par le traitement en flux.
+\end{itemize}
+Ces exclusions bornent la portée des résultats~; elles sont reprises dans les limites de la conclusion générale.
+
+\section{Organisation du projet}
+
+Le projet a été mené de manière collective par les quatre membres du groupe. Plutôt que de répartir la chaîne en parties isolées, nous avons travaillé ensemble sur chaque brique, de l'ingestion avec Kafka jusqu'au tableau de bord, en passant par le traitement batch (HDFS, YARN, Pig, MapReduce, Hive), le stockage HBase et la comparaison des modèles (XGBoost, Spark MLlib, Keras).
+
+Cette organisation a permis à chacun de comprendre l'ensemble de l'architecture et les choix qui la justifient. Les décisions techniques ont été prises en commun lors de points réguliers, et chaque membre a participé aux tests, à l'intégration et à la préparation de la démonstration.
+
+La coordination du groupe (suivi de l'avancement et intégration finale) a été assurée par le délégué, CHELLE Zakariae
+\section*{Conclusion du chapitre}
+Le projet vise donc une détection au moment du paiement, fondée sur l'historique de chaque porteur, avec des objectifs chiffrés~: moins de 5~secondes et un rappel d'au moins 0,80. Le chapitre suivant décrit l'architecture choisie pour les atteindre.

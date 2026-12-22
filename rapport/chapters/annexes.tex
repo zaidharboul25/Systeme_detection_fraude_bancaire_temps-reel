@@ -1,0 +1,59 @@
+\chapter{Scénario de démonstration pas à pas}
+\label{ann:demo}
+
+Cette annexe détaille le scénario de démonstration résumé à la section~\ref{sec:demo}, avec les données utilisées et les vérifications préalables.
+
+\section*{Vérifications préalables}
+\begin{itemize}
+  \item les onze conteneurs sont démarrés et la page de la chaîne affiche chaque composant comme actif~;
+  \item l'état des porteurs est réinitialisé à la date de début de la période de test~;
+  \item le traitement en flux est lancé avec le modèle XGBoost, quelques secondes avant le début de la démonstration, pour que le premier lot soit passé~;
+  \item le navigateur est ouvert sur la vue d'ensemble, au zoom adapté à la projection.
+\end{itemize}
+
+\section*{Étapes de la démonstration}
+\begin{enumerate}
+  \item \textbf{Chaîne.} Ouvrir la page de la chaîne et montrer que Kafka, HDFS, HBase et Spark sont actifs.
+  \item \textbf{Rejeu.} Depuis les commandes de la démonstration, lancer le rejeu de la période de test~; montrer les alertes qui arrivent dans la vue d'ensemble, avec leur score et leur gravité.
+  \item \textbf{Paiement simulé.} Dans la page de simulation, choisir un porteur et saisir un paiement de 4~000~USD à 23~h~45~; l'envoyer et attendre le score en direct, puis afficher les scores des trois modèles.
+  \item \textbf{Client.} Dans la recherche d'un client, taper le nom du porteur~; montrer sa carte masquée, son profil et la liste filtrable de ses paiements~; ouvrir le paiement simulé et lancer la prédiction des trois modèles.
+  \item \textbf{Qualité.} Ouvrir la comparaison des modèles, puis la page de qualité des alertes, qui compare les alertes du rejeu aux étiquettes connues.
+\end{enumerate}
+
+\section*{Plan de secours}
+Si un service ne répond pas, la démonstration se poursuit sur les captures du chapitre~\ref{ch:implementation} et de l'annexe~\ref{ann:dashboard}, qui montrent chaque écran du parcours.
+
+\chapter{Autres pages du tableau de bord}
+\label{ann:dashboard}
+
+Cette annexe présente les pages du tableau de bord qui ne figurent pas au chapitre~\ref{ch:implementation}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/dash_batch.png}
+\caption{Jobs batch~: état et durée des traitements Pig, MapReduce et Hive}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/dash_stats.png}
+\caption{Statistiques de paiement issues des requêtes Hive}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/dash_simulate_form.png}
+\caption{Saisie d'un paiement simulé}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/dash_import.png}
+\caption{Import d'un jeu de paiements étiquetés}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/dash_controls.png}
+\caption{Commandes de la démonstration}
+\end{figure}

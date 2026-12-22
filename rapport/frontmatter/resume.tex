@@ -1,0 +1,32 @@
+\chapter*{Résumé}
+\addcontentsline{toc}{chapter}{Résumé}
+
+Ce rapport présente la conception et le développement d'un système de \textbf{détection de fraude bancaire en temps réel}. Le projet s'inscrit dans les domaines du Big Data, du traitement de flux et de l'apprentissage automatique. Son objectif principal est de signaler chaque paiement par carte suspect au moment où il a lieu, en le comparant à l'historique de son porteur, sur une chaîne Big Data complète qui fonctionne en local.
+
+La fraude à la carte se manifeste souvent par des rafales de paiements inhabituels, et la valeur d'une détection diminue avec le temps. Un traitement par lots exécuté la nuit laisse passer toute la rafale, tandis que des règles fixes appliquées en direct ignorent le comportement propre à chaque client et produisent de nombreuses fausses alertes. Pour répondre à cette problématique, ce projet propose une architecture qui associe un chemin temps réel, chargé de noter chaque paiement dès son arrivée, et un chemin batch, chargé de nettoyer l'historique et de préparer l'apprentissage.
+
+Le système développé s'appuie sur un jeu public de paiements simulés qui conserve l'historique de chaque porteur, découpé par date pour évaluer les modèles sur des paiements jamais vus. Pour chaque paiement, des variables comparent le montant, l'heure et l'activité récente aux habitudes du porteur, avec une mise à jour incrémentale qui rend ce calcul possible en flux. Trois modèles ont été comparés sur les mêmes données et avec la même règle de seuil~: XGBoost, un réseau de neurones Keras et une forêt aléatoire Spark MLlib. XGBoost obtient les meilleurs résultats, avec nettement moins de fausses alertes, et a été retenu pour la production.
+
+Le prototype reçoit les paiements dans Kafka, les archive dans un lac de données HDFS, les nettoie avec Pig, les contrôle avec MapReduce et les analyse avec Hive. Un traitement Spark Structured Streaming note chaque paiement en quelques secondes à partir de l'état du porteur conservé dans HBase, et écrit les alertes que Hive peut interroger directement. Le modèle donne en production les mêmes scores qu'hors ligne, et un arrêt du traitement, même brutal, ne perd ni ne double aucun paiement.
+
+Enfin, un tableau de bord permet de suivre les alertes en direct, de rechercher un client, de simuler un paiement et de comparer les prédictions des trois modèles, avec leurs explications. Ainsi, ce projet montre qu'une chaîne Big Data construite avec les outils de l'écosystème Hadoop et Spark peut détecter la fraude au moment du paiement, tout en laissant la décision finale à l'analyste.
+
+\vspace{1em}
+\noindent\textbf{Mots-clés~:} détection de fraude, temps réel, Big Data, Kafka, HDFS, Spark Structured Streaming, HBase, Hive, XGBoost, Keras, apprentissage automatique.
+
+\vspace{2em}
+\chapter*{Abstract}
+\addcontentsline{toc}{chapter}{Abstract}
+
+This report presents the design and development of a \textbf{real-time card fraud detection} system. The project belongs to the fields of Big Data, stream processing and machine learning. Its main objective is to flag each suspicious card payment as it happens, by comparing it with its cardholder's history, on a complete Big Data pipeline that runs locally.
+
+Card fraud often shows up as bursts of unusual payments, and the value of a detection drops over time. A batch job run at night lets the whole burst through, while fixed rules applied live ignore each customer's own behaviour and raise many false alarms. To address this problem, this project proposes an architecture that combines a real-time path, which scores each payment as soon as it arrives, and a batch path, which cleans the history and prepares training.
+
+The developed system relies on a public set of simulated payments that keeps each cardholder's history, split by date so that the models are evaluated on payments they have never seen. For each payment, features compare the amount, time and recent activity with the cardholder's habits, using an incremental update that makes this computation possible on a stream. Three models were compared on the same data with the same threshold rule: XGBoost, a Keras neural network and a Spark MLlib random forest. XGBoost gives the best results, with far fewer false alarms, and was chosen for production.
+
+The prototype receives payments in Kafka, archives them in an HDFS data lake, cleans them with Pig, checks them with MapReduce and analyses them with Hive. A Spark Structured Streaming job scores each payment within seconds from the cardholder state kept in HBase, and writes alerts that Hive can query directly. In production the model gives the same scores as offline, and stopping the job, even abruptly, loses or duplicates no payment.
+
+Finally, a dashboard makes it possible to follow alerts live, look up a customer, simulate a payment and compare the predictions of the three models, with their explanations. Thus, this project shows that a Big Data pipeline built with the Hadoop and Spark ecosystem tools can detect fraud at the time of payment, while leaving the final decision to the analyst.
+
+\vspace{1em}
+\noindent\textbf{Keywords:} fraud detection, real time, Big Data, Kafka, HDFS, Spark Structured Streaming, HBase, Hive, XGBoost, Keras, machine learning.

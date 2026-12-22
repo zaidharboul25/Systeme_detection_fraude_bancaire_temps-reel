@@ -1,0 +1,154 @@
+\chapter{Architecture et technologies}
+\label{ch:architecture}
+
+\section*{Introduction du chapitre}
+Ce chapitre présente l'architecture de la chaîne~: le principe des deux chemins de traitement, le rôle de chaque outil, le parcours d'un paiement, le déploiement sur Docker, les contrats de données entre composants et les garanties de fiabilité.
+
+\section{Principe~: deux chemins sur un même lac de données}
+L'architecture suit un schéma hybride entre l'architecture Lambda~\cite{marz2015bigdata} et l'architecture Kappa. Comme dans Lambda, deux chemins coexistent~: un chemin temps réel, qui note chaque paiement dès son arrivée, et un chemin batch, qui nettoie l'historique complet, calcule des indicateurs et produit les données d'entraînement. Comme dans Kappa, les deux chemins partent du même journal d'événements~: le topic Kafka des paiements, conservé dans le lac HDFS, est la seule source de vérité. Le chemin batch ne recalcule donc pas les alertes du chemin temps réel~; il sert à l'analyse et à l'apprentissage.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=0.55cm and 0.9cm,
+  box/.style={draw, rounded corners=3pt, align=center, font=\small, minimum height=0.95cm, minimum width=2.4cm, fill=white},
+  live/.style={box, draw=frorange, very thick},
+  batch/.style={box, draw=frblue, very thick},
+  serve/.style={box, draw=frteal, very thick},
+  arr/.style={-{Stealth[length=2.2mm]}, thick}
+]
+\node[box] (gen) {Générateur\\de paiements};
+\node[live, right=of gen] (kafka) {Kafka\\topic \texttt{transactions}};
+\node[live, right=of kafka] (scorer) {Spark Structured\\Streaming (scorer)};
+\node[live, right=of scorer] (hbase) {HBase\\profils, alertes};
+\node[serve, above=0.9cm of hbase] (dash) {Tableau de bord\\Streamlit + API};
+\node[batch, below=1.3cm of kafka] (hdfs) {HDFS\\bronze / silver / gold};
+\node[batch, right=of hdfs] (pig) {Pig\\nettoyage};
+\node[batch, right=of pig] (mr) {MapReduce\\comptages};
+\node[batch, below=0.9cm of pig] (hive) {Hive\\entrepôt, requêtes};
+\node[batch, below=0.9cm of hdfs] (ml) {Apprentissage\\XGBoost, Keras, RF};
+\draw[arr] (gen) -- (kafka);
+\draw[arr] (kafka) -- (scorer);
+\draw[arr] (scorer) -- (hbase);
+\draw[arr] (hbase) -- (dash);
+\draw[arr] (kafka) -- node[left, font=\footnotesize]{archivage} (hdfs);
+\draw[arr] (hdfs) -- (pig);
+\draw[arr] (pig) -- (mr);
+\draw[arr] (pig) -- (hive);
+\draw[arr] (hdfs) -- (ml);
+\draw[arr, dashed] (ml.west) -- ++(-0.6,0) |- node[pos=0.25, left, font=\footnotesize]{modèle} (scorer.north west);
+\draw[arr, dashed] (hive.east) -| node[pos=0.7, right, font=\footnotesize]{Hive sur HBase} (hbase.south);
+\end{tikzpicture}
+\caption{Architecture générale~: chemin temps réel (orange), chemin batch (bleu) et restitution (vert)}
+\label{fig:architecture}
+\end{figure}
+
+La figure~\ref{fig:architecture} montre les deux chemins. Le chemin temps réel (en orange) relie le générateur, Kafka, le scorer Spark et HBase~; le chemin batch (en bleu) part du lac HDFS et alimente Pig, MapReduce, Hive et l'apprentissage. Le modèle entraîné est chargé par le scorer, et Hive lit directement les alertes stockées dans HBase.
+
+\section{Rôle de chaque outil}
+Chaque outil du module occupe une place précise, résumée dans le tableau~\ref{tab:outils}. Le choix a été guidé par une règle simple~: un outil n'est retenu que s'il répond à un besoin de la chaîne que les autres ne couvrent pas.
+
+\begin{table}[H]
+\centering
+\caption{Rôle de chaque outil dans la chaîne}
+\label{tab:outils}
+\begin{tabular}{p{3cm}p{2.3cm}p{8.7cm}}
+\toprule
+\textbf{Outil} & \textbf{Couche} & \textbf{Rôle} \\
+\midrule
+Kafka 3.7.1~\cite{kreps2011kafka} & Ingestion & Topic \texttt{transactions} à 3 partitions, clé = identifiant client, pour que tous les paiements d'un porteur restent ordonnés dans la même partition~; topic \texttt{alertes}~; topic \texttt{sim\_results} pour les paiements simulés \\
+HDFS 3.3.6~\cite{shvachko2010hdfs} & Stockage & Lac de données en zones bronze (brut), silver (nettoyé) et gold (enrichi), plus les modèles et les points de reprise du streaming \\
+YARN~\cite{vavilapalli2013yarn} & Ressources & Exécute les jobs Pig, Hive et MapReduce \\
+Pig 0.17~\cite{olston2008pig} & Nettoyage batch & Typage, rejet des lignes invalides, dédoublonnage, détection des rafales \\
+MapReduce~\cite{dean2004mapreduce} & Contrôle batch & Job Java qui recompte les paiements et fraudes par jour pour recouper Pig et Hive \\
+Hive 4.0~\cite{thusoo2009hive} & Entrepôt & Tables externes partitionnées par jour, dix requêtes analytiques, table de variables par client, table externe sur les alertes HBase \\
+Spark 3.5.3~\cite{zaharia2016spark} & Temps réel, ML & Structured Streaming~\cite{armbrust2018structured} pour le scoring~; MLlib pour la forêt aléatoire \\
+HBase 2.5.8~\cite{chang2008bigtable} & Service & État de chaque porteur lu et mis à jour en millisecondes~; alertes par client et flux global d'alertes \\
+FastAPI, Streamlit & Restitution & API REST et tableau de bord \\
+Docker Compose & Déploiement & Onze conteneurs sur un seul nœud, sous WSL2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Les versions ont été choisies pour être compatibles entre elles~: Hadoop 3.3.6 est commun à HDFS, YARN, Pig et Hive~; Spark 3.5.3 est la première version à offrir le dédoublonnage en flux sous filigrane temporel~; HBase 2.5.8 est construit pour Hadoop 3.3 et expose l'interface Thrift utilisée par Python. Kafka tourne en mode KRaft, sans ZooKeeper.
+
+\section{Parcours d'un paiement}
+Le chemin d'un paiement dans la chaîne temps réel se déroule en cinq étapes~:
+\begin{enumerate}
+  \item le générateur publie le paiement au format JSON dans le topic \texttt{transactions}, avec l'identifiant client comme clé~;
+  \item le scorer Spark lit le topic par micro-lots d'une seconde, rejette les messages invalides et supprime les doublons~;
+  \item pour chaque paiement, il lit dans HBase l'état du porteur (nombre de paiements, moyenne et dispersion des montants, paiements des dernières 24~heures, distances, catégories) et calcule les 24 variables à partir de cet état, \emph{avant} de le mettre à jour~;
+  \item il applique le modèle~; si la probabilité de fraude dépasse le seuil, il écrit une alerte dans les tables HBase \texttt{alertes} et \texttt{alertes\_live} et dans le topic \texttt{alertes}~;
+  \item le tableau de bord et l'API lisent les alertes dans HBase et les affichent.
+\end{enumerate}
+
+\section{Déploiement}
+L'ensemble tourne dans onze conteneurs Docker sur un seul ordinateur portable~: Kafka, le NameNode et le DataNode HDFS, le ResourceManager et le NodeManager YARN, HBase, Spark, Hive, Pig, l'API et le tableau de bord. La mémoire disponible pour Docker est d'environ 9,7~Gio sur 4 cœurs, ce qui impose des limites explicites~: 2~Go pour le conteneur Spark, 1~Go pour le tableau de bord. Hive et Pig, qui ne servent qu'au chemin batch, peuvent être arrêtés pendant la démonstration temps réel pour libérer de la mémoire~; le tableau de bord permet de les démarrer et de les arrêter.
+
+Le démarrage est automatisé~: un script crée les conteneurs, les répertoires HDFS, les topics Kafka et les tables HBase. Une fois les conteneurs créés, toute la démonstration se pilote depuis le tableau de bord~: démarrage du scorer, rejeu de la période de test, simulation de paiements, réinitialisation de l'état. L'API n'exécute que des commandes fixes, sans commande libre, ce qui évite d'exposer le moteur Docker.
+
+\section{Contrats de données}
+\label{sec:contrats}
+Les composants de la chaîne échangent des données selon des formats fixés à l'avance, qui constituent leurs contrats. Un composant ne peut pas changer de format sans que les autres le sachent~; c'est ce qui permet de faire évoluer chaque brique séparément.
+
+\subsection{Message de paiement}
+Chaque paiement publié dans Kafka est un message JSON dont les champs sont donnés au tableau~\ref{tab:message}. La clé du message est l'identifiant du client, ce qui garantit que tous les paiements d'un porteur arrivent dans l'ordre sur la même partition.
+
+\begin{table}[H]
+\centering
+\caption{Champs du message de paiement}
+\label{tab:message}
+\small
+\begin{tabular}{p{4.2cm}p{9.8cm}}
+\toprule
+\textbf{Champ} & \textbf{Contenu} \\
+\midrule
+identifiant de transaction & unique~; sert au dédoublonnage \\
+date et heure & horodatage du paiement \\
+identifiant du client & clé du message Kafka et de l'état HBase \\
+commerçant, catégorie & nom du commerçant et l'une des quatorze catégories \\
+montant & en USD, strictement positif \\
+canal & en ligne ou carte présente \\
+ville, pays & lieu du commerçant \\
+type de carte & type de la carte utilisée \\
+coordonnées du commerçant & latitude et longitude, pour la distance au domicile \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+L'étiquette de fraude n'en fait pas partie~: le traitement en flux ne peut donc pas l'utiliser, même par erreur. Les messages invalides (champ manquant, montant non positif, date illisible) sont rejetés sans arrêter le traitement.
+
+\subsection{Tables HBase}
+HBase~\cite{chang2008bigtable} a été retenu pour l'état des porteurs et les alertes parce qu'il offre une lecture et une écriture par clé en quelques millisecondes, ce qu'un entrepôt Hive ne permet pas. Trois tables sont utilisées (tableau~\ref{tab:hbase}).
+
+\begin{table}[H]
+\centering
+\caption{Tables HBase du traitement en flux}
+\label{tab:hbase}
+\small
+\begin{tabular}{p{2.4cm}p{4.6cm}p{7cm}}
+\toprule
+\textbf{Table} & \textbf{Clé de ligne} & \textbf{Contenu} \\
+\midrule
+profils & identifiant du client & état du porteur~: nombre de paiements, moyenne, somme $M_2$, derniers paiements, habitudes par catégorie \\
+alertes & client\#horodatage inversé\#transaction & toutes les alertes, avec score, gravité, montant et variables \\
+alertes\_live & idem & copie des alertes récentes, effacée automatiquement après 24~h \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La clé de la table des alertes commence par le client puis l'horodatage inversé, c'est-à-dire une valeur maximale fixe moins l'horodatage, écrite sur une longueur constante. HBase trie les lignes par clé~: les alertes d'un même client sont donc rangées ensemble, de la plus récente à la plus ancienne, et l'historique d'un client se lit par un seul balayage de préfixe, sans index secondaire. La table des alertes récentes, dont les lignes expirent après 24~heures, évite au tableau de bord de parcourir tout l'historique pour afficher le flux du jour.
+
+\section{Garanties de fiabilité}
+\label{sec:garanties}
+Un système de détection ne doit ni perdre un paiement, ni le noter deux fois, ni utiliser une information future. Quatre mécanismes répondent à ces exigences~:
+\begin{itemize}
+  \item \textbf{point de reprise}~: l'avancement de la lecture de Kafka est enregistré sur HDFS à chaque micro-lot~; après un arrêt, le traitement reprend exactement au dernier lot validé~;
+  \item \textbf{dédoublonnage}~: les identifiants de transaction vus au cours des sept derniers jours sont conservés, et un paiement déjà noté est ignoré, ce qui rend le retraitement d'un lot sans effet~;
+  \item \textbf{causalité}~: l'état d'un porteur est lu avant d'être mis à jour, et un paiement antérieur au dernier paiement connu du porteur est rejeté plutôt que de corrompre son état~;
+  \item \textbf{commandes fixes}~: l'API de pilotage n'exécute qu'une liste d'actions prédéfinies, sans paramètre libre transmis au système.
+\end{itemize}
+Les trois premiers mécanismes sont vérifiés expérimentalement au chapitre~\ref{ch:experimentation}.
+
+\section*{Conclusion du chapitre}
+L'architecture sépare un chemin temps réel court (Kafka, Spark, HBase) d'un chemin batch qui nettoie, analyse et produit les données d'apprentissage, sur un même lac HDFS. Des contrats de données fixes et quatre mécanismes de fiabilité garantissent qu'aucun paiement n'est perdu, doublé ou noté avec une information future. Le chapitre suivant formalise les méthodes de détection.

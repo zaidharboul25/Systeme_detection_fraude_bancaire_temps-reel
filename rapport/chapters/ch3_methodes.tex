@@ -1,0 +1,138 @@
+\chapter{Approches méthodologiques}
+\label{ch:methodes}
+
+\section*{Introduction du chapitre}
+Ce chapitre formule mathématiquement le problème de détection, décrit la construction des variables à partir de l'historique du porteur, présente les trois modèles comparés et justifie les métriques et la règle de seuil utilisées au chapitre~\ref{ch:experimentation}. Il se termine par les méthodes d'explication des scores et par une analyse du comportement des modèles hors du domaine d'apprentissage.
+
+\section{Formulation du problème}
+\label{sec:formulation}
+La détection est formulée comme une classification binaire supervisée. Chaque paiement $i$ est décrit par un vecteur de variables $x_i \in \mathbb{R}^{24}$ et porte une étiquette $y_i \in \{0, 1\}$, où $y_i = 1$ signale une fraude. Un modèle $f$ associe à chaque paiement un score $s_i = f(x_i) \in [0, 1]$, interprété comme une probabilité de fraude, et une alerte est levée lorsque ce score dépasse un seuil $\theta$~:
+\begin{equation}
+\hat{y}_i = \mathbb{1}\left[ s_i \ge \theta \right]
+\label{eq:decision}
+\end{equation}
+où $\mathbb{1}[\cdot]$ vaut 1 si la condition est vraie et 0 sinon.
+
+Deux contraintes distinguent ce problème d'une classification ordinaire. D'abord, la prévalence de la classe positive est très faible~: $\pi = P(y=1) \approx 0{,}005$ sur l'ensemble du jeu, et 0,0035 sur la période de test. Ensuite, $x_i$ ne peut dépendre que des paiements du même porteur strictement antérieurs à $i$~: le score doit pouvoir être calculé au moment du paiement, sans connaître la suite. Cette seconde contrainte, dite de causalité, détermine la construction des variables (section~\ref{sec:variables}) et le découpage des données (chapitre~\ref{ch:experimentation}).
+
+\section{Construction des variables par porteur}
+\label{sec:variables}
+Les 24 variables se répartissent en trois familles~: sept décrivent le paiement lui-même (montant, heure, jour, nuit, catégorie, canal), quatre décrivent le porteur (sexe, âge, population de la ville, distance au domicile) et treize comparent le paiement à l'historique du porteur. La liste complète figure au tableau~\ref{tab:variables} du chapitre~\ref{ch:experimentation}. Cette section formalise la troisième famille, qui porte l'essentiel du signal.
+
+\subsection{Écart au montant habituel}
+Pour un paiement de montant $a$ d'un porteur ayant effectué $n$ paiements antérieurs, de moyenne $\mu_n$ et d'écart-type $\sigma_n$, deux mesures d'écart sont calculées~:
+\begin{equation}
+r = \frac{a}{\mu_n}, \qquad z = \frac{a - \mu_n}{\sigma_n}
+\label{eq:ecart}
+\end{equation}
+où $r$ est le rapport au montant habituel et $z$ l'écart réduit, exprimé en nombre d'écarts-types. Le rapport $r$ est lisible directement par un analyste («~quarante fois le montant habituel~»)~; l'écart réduit $z$ tient compte de la dispersion propre au porteur, de sorte qu'un même montant est plus suspect chez un client aux dépenses régulières que chez un client aux dépenses variables. Pour un porteur dont le montant moyen est de 98~USD, un paiement de 4~000~USD donne $r \approx 41$.
+
+\subsection{Mise à jour incrémentale de Welford}
+Recalculer $\mu_n$ et $\sigma_n$ à partir de tout l'historique à chaque paiement serait impossible en flux. L'algorithme de Welford~\cite{welford1962note} met ces statistiques à jour en temps constant, à partir de trois nombres conservés par porteur~:
+\begin{equation}
+n \leftarrow n+1, \quad \delta = a - \mu, \quad \mu \leftarrow \mu + \frac{\delta}{n}, \quad M_2 \leftarrow M_2 + \delta\,(a - \mu), \quad \sigma = \sqrt{\frac{M_2}{n-1}}
+\label{eq:welford}
+\end{equation}
+où $M_2$ est la somme des carrés des écarts à la moyenne. Contrairement à la formule naïve $\sigma^2 = \overline{a^2} - \bar{a}^2$, cette forme reste numériquement stable lorsque les montants sont grands et proches les uns des autres. C'est elle qui permet de stocker l'état d'un porteur dans une seule ligne HBase, quel que soit le nombre de ses paiements.
+
+\subsection{Fenêtres glissantes et habitudes}
+Les rafales sont capturées par quatre variables de fenêtre~: le nombre et la somme des paiements du porteur dans l'heure et dans les 24~heures précédant le paiement, notés $N_{1h}$, $S_{1h}$, $N_{24h}$ et $S_{24h}$. Le rapport au montant des dernières 24~heures,
+\begin{equation}
+\rho_{24h} = \frac{a}{S_{24h} + 1}
+\label{eq:rho24}
+\end{equation}
+distingue un gros paiement isolé d'un gros paiement noyé dans une journée chargée~; le terme $+1$ évite la division par zéro pour le premier paiement de la journée. La part des paiements antérieurs dans la même catégorie mesure l'habitude du porteur pour ce type de commerce, et l'écart de distance compare la distance au domicile à la distance moyenne des paiements antérieurs. Le temps écoulé depuis le paiement précédent est transformé par $\ln(1+\Delta t)$, pour ramener à une échelle comparable des écarts qui vont de la seconde à plusieurs mois.
+
+\subsection{Règle d'absence de fuite}
+Pour chaque paiement, l'état du porteur est lu \emph{avant} d'être mis à jour par ce paiement~; aucune variable ne dépend de l'étiquette $y$~; et le même code calcule les variables pour l'apprentissage hors ligne et pour le scoring en direct. Formellement, si $H_i$ désigne l'ensemble des paiements du porteur antérieurs à $i$, alors $x_i = g(p_i, H_i)$, où $p_i$ est le paiement courant et $g$ une fonction fixe. Cette règle garantit que les performances mesurées hors ligne sont atteignables en production, ce que vérifie la section~\ref{sec:equivalence}.
+
+\section{Modèles comparés}
+\label{sec:modeles}
+Trois modèles de familles différentes ont été retenus plutôt qu'un seul, afin de documenter le compromis entre les ensembles d'arbres, adaptés aux données tabulaires hétérogènes, et un réseau de neurones, plus souple mais plus sensible à l'échelle et au domaine des entrées. Tous trois reçoivent exactement les mêmes 24 variables.
+
+\subsection{XGBoost}
+XGBoost~\cite{chen2016xgboost} construit une somme de $K$ arbres de régression, $\hat{s}_i = \sigma\bigl(\sum_{k=1}^{K} f_k(x_i)\bigr)$, où $\sigma$ est la fonction logistique. Les arbres sont ajoutés un à un~; l'arbre $f_t$ minimise un développement de second ordre de la perte logistique régularisée~:
+\begin{equation}
+\mathcal{L}^{(t)} \simeq \sum_{i} \left[ g_i f_t(x_i) + \tfrac{1}{2} h_i f_t(x_i)^2 \right] + \gamma T + \tfrac{1}{2}\lambda \sum_{j=1}^{T} w_j^2
+\label{eq:xgb}
+\end{equation}
+où $g_i$ et $h_i$ sont les dérivées première et seconde de la perte par rapport à la prédiction courante, $T$ le nombre de feuilles de l'arbre, $w_j$ la valeur de la feuille $j$, et $\gamma$, $\lambda$ des coefficients de régularisation qui pénalisent les arbres trop complexes. Trois propriétés justifient son choix comme modèle de production~: il traite nativement les valeurs manquantes en apprenant pour chaque coupure la direction à leur donner, il est insensible à l'échelle des variables, et il note un paiement en une fraction de milliseconde.
+
+\subsection{Forêt aléatoire Spark MLlib}
+La forêt aléatoire~\cite{breiman2001rf} moyenne $B$ arbres de classification, chacun entraîné sur un échantillon tiré avec remise et ne considérant, à chaque coupure, qu'un sous-ensemble aléatoire de $m$ variables~:
+\begin{equation}
+\hat{s}(x) = \frac{1}{B} \sum_{b=1}^{B} p_b(x)
+\label{eq:rf}
+\end{equation}
+où $p_b(x)$ est la part de fraudes dans la feuille de l'arbre $b$ atteinte par $x$. Chaque coupure est choisie pour réduire au maximum l'impureté de Gini, $G = 1 - \sum_{c} p_c^2$, où $p_c$ est la part de la classe $c$ dans le nœud. Avec $m = \sqrt{24}$, les arbres sont décorrélés, ce qui réduit la variance de la moyenne. La forêt a été entraînée avec Spark MLlib, l'outil d'apprentissage distribué de la plateforme, ce qui permet de la comparer aux deux autres modèles dans les conditions du module.
+
+\subsection{Réseau de neurones Keras}
+Le troisième modèle est un perceptron multicouche à deux couches cachées de 128 et 64 neurones~:
+\begin{equation}
+h_1 = \mathrm{ReLU}(W_1 x' + b_1), \quad h_2 = \mathrm{ReLU}(W_2 h_1 + b_2), \quad \hat{s} = \sigma(w_3^{\top} h_2 + b_3)
+\label{eq:mlp}
+\end{equation}
+où $\mathrm{ReLU}(u) = \max(0, u)$ et $x'$ est le vecteur d'entrée standardisé. Contrairement aux arbres, un réseau est sensible à l'échelle des entrées~: une variable exprimée en milliers (le montant des 24~heures) dominerait une variable comprise entre 0 et 1 (le paiement de nuit). Chaque variable est donc centrée et réduite avec les statistiques de l'ensemble d'apprentissage seul~:
+\begin{equation}
+x'_j = \frac{x_j - \bar{x}_j^{\,\text{app}}}{s_j^{\text{app}}}
+\label{eq:standard}
+\end{equation}
+où $\bar{x}_j^{\,\text{app}}$ et $s_j^{\text{app}}$ sont la moyenne et l'écart-type de la variable $j$ sur l'apprentissage. Calculer ces statistiques sur l'ensemble des données ferait fuir de l'information de la validation et du test vers l'apprentissage. Les valeurs manquantes sont remplacées par la moyenne d'apprentissage, soit 0 après standardisation.
+
+Le réseau minimise l'entropie croisée binaire~:
+\begin{equation}
+\mathcal{L} = -\frac{1}{N} \sum_{i=1}^{N} \left[ y_i \log \hat{s}_i + (1-y_i) \log (1-\hat{s}_i) \right]
+\label{eq:bce}
+\end{equation}
+avec l'optimiseur Adam~\cite{kingma2015adam}, qui adapte le pas d'apprentissage de chaque poids à partir des moyennes mobiles de ses gradients. L'abandon (\textit{dropout}) de 20~\% des neurones à chaque pas d'apprentissage~\cite{srivastava2014dropout} limite le sur-apprentissage. L'apprentissage s'arrête lorsque l'AUC-PR de validation ne progresse plus pendant quatre époques consécutives, et les poids de la meilleure époque sont conservés.
+
+\section{Métriques d'évaluation}
+\label{sec:metriques}
+Avec $\pi \approx 0{,}0035$ sur le test, l'exactitude n'a pas de sens~: un modèle qui ne signale jamais rien atteint 99,65~\%. Les métriques retenues portent sur la classe minoritaire. Pour un seuil donné, on note $TP$ les fraudes signalées, $FN$ les fraudes manquées et $FP$ les fausses alertes~:
+\begin{equation}
+P = \frac{TP}{TP+FP}, \qquad R = \frac{TP}{TP+FN}, \qquad F_1 = \frac{2PR}{P+R}
+\label{eq:metriques}
+\end{equation}
+où la précision $P$ est la part des alertes qui sont de vraies fraudes, et le rappel $R$ la part des fraudes signalées.
+
+Ces trois mesures dépendent du seuil. Pour comparer la qualité du classement indépendamment du seuil, le critère principal est l'aire sous la courbe précision--rappel (AUC-PR), estimée par la précision moyenne~:
+\begin{equation}
+\text{AUC-PR} \approx \sum_{k} (R_k - R_{k-1})\, P_k
+\label{eq:aucpr}
+\end{equation}
+où $P_k$ et $R_k$ sont la précision et le rappel au $k$-ième seuil, les seuils parcourant les scores observés par ordre décroissant. Un classement aléatoire obtient une AUC-PR égale à la prévalence $\pi$, soit 0,0035 ici, alors que l'aire sous la courbe ROC d'un classement aléatoire vaut 0,5 quelle que soit la prévalence. Sur des classes très déséquilibrées, la courbe ROC est dominée par le grand nombre de vrais négatifs et peut afficher une aire proche de 1 pour un modèle qui produit pourtant des centaines de fausses alertes~; la courbe précision--rappel, qui ignore les vrais négatifs, rend cet écart visible~\cite{saito2015pr,dalpozzolo2015}.
+
+Le nombre de fausses alertes au seuil retenu est le critère secondaire, parce qu'il mesure directement la charge de travail des analystes~; il est complété par le nombre d'alertes pour 1~000 paiements.
+
+\section{Règle de choix du seuil}
+\label{sec:seuil}
+Un score n'est utile qu'avec un seuil. Pour que la comparaison soit équitable, la même règle est appliquée aux trois modèles, sur l'ensemble de validation et non sur le test~: le seuil retenu est le plus haut score qui détecte encore 90~\% des fraudes de validation. Pour les scores $s_i$ des fraudes de validation, $\mathcal{F}$~:
+\begin{equation}
+\theta = \max \left\{ t \;:\; \frac{\left|\{ i \in \mathcal{F} : s_i \ge t \}\right|}{|\mathcal{F}|} \ge 0{,}90 \right\}
+\label{eq:seuil}
+\end{equation}
+Fixer le rappel cible plutôt que maximiser le $F_1$ traduit une priorité métier~: manquer une fraude coûte en général plus cher qu'examiner une fausse alerte. À rappel égal, les modèles se départagent alors sur la précision, c'est-à-dire sur le nombre de fausses alertes. Pour XGBoost, un second seuil sépare les alertes de gravité haute~; il permet au tableau de bord de trier les alertes par urgence.
+
+\section{Explication des scores}
+\label{sec:explication}
+Un analyste doit savoir pourquoi un paiement a été signalé. Une méthode d'explication adaptée à chaque modèle a été retenue.
+
+\paragraph{XGBoost~: valeurs SHAP.} Les valeurs SHAP~\cite{lundberg2017shap} répartissent le score d'un paiement entre ses variables selon la valeur de Shapley de la théorie des jeux~:
+\begin{equation}
+\phi_j = \sum_{S \subseteq V \setminus \{j\}} \frac{|S|!\,(|V|-|S|-1)!}{|V|!} \left[ v(S \cup \{j\}) - v(S) \right]
+\label{eq:shap}
+\end{equation}
+où $V$ est l'ensemble des 24 variables et $v(S)$ la prédiction attendue lorsque seules les variables de $S$ sont connues. Pour les ensembles d'arbres, ces valeurs se calculent exactement en temps polynomial. Leur somme, ajoutée à la valeur de base, redonne le score en logarithme de cote.
+
+\paragraph{Forêt aléatoire~: décomposition par chemin.} Le long du chemin suivi par un paiement dans un arbre, chaque coupure modifie la part de fraudes du nœud courant~; cette variation est attribuée à la variable qui commande la coupure. La somme des contributions, moyennée sur les 100 arbres, redonne exactement le score de la forêt.
+
+\paragraph{Keras~: occlusion.} Un réseau n'admet pas de décomposition exacte de son score. La contribution d'une variable est estimée par la variation de probabilité observée lorsque cette variable est remplacée par sa moyenne d'apprentissage, toutes les autres restant inchangées.
+
+\section{Comportement hors du domaine d'apprentissage}
+\label{sec:extrapolation}
+Les deux familles de modèles réagissent différemment à un paiement dont certaines variables dépassent les valeurs vues à l'apprentissage. Un arbre partitionne l'espace en régions bornées par des seuils appris~; au-delà de la dernière coupure, la prédiction reste celle de la feuille extrême. Le score d'un ensemble d'arbres est donc borné par les valeurs de ses feuilles, et il ne fait que saturer hors du domaine.
+
+Un réseau ReLU est au contraire une fonction affine par morceaux~: au-delà de la dernière région traversée par les données d'apprentissage, sa sortie avant la sigmoïde continue de varier linéairement, dans la direction de la dernière pente rencontrée. Si cette pente est négative pour une variable très grande, un paiement extrême peut recevoir un score presque nul. Ce comportement n'est pas un défaut de calcul mais une extrapolation~; la section~\ref{sec:cas-extrapolation} en présente un cas observé.
+
+\section*{Conclusion du chapitre}
+Le problème est une classification binaire très déséquilibrée et causale. Les variables comparent chaque paiement à l'historique de son porteur, calculé en temps constant par la méthode de Welford, sans fuite d'information. Trois modèles de familles différentes sont comparés avec une même règle de seuil, sur l'AUC-PR puis sur les fausses alertes. Le chapitre suivant présente les expériences et leurs résultats.
