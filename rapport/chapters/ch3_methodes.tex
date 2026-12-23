@@ -67,24 +67,24 @@ La forêt aléatoire~\cite{breiman2001rf} moyenne $B$ arbres de classification, 
 où $p_b(x)$ est la part de fraudes dans la feuille de l'arbre $b$ atteinte par $x$. Chaque coupure est choisie pour réduire au maximum l'impureté de Gini, $G = 1 - \sum_{c} p_c^2$, où $p_c$ est la part de la classe $c$ dans le nœud. Avec $m = \sqrt{24}$, les arbres sont décorrélés, ce qui réduit la variance de la moyenne. La forêt a été entraînée avec Spark MLlib, l'outil d'apprentissage distribué de la plateforme, ce qui permet de la comparer aux deux autres modèles dans les conditions du module.
 
 \subsection{Réseau de neurones Keras}
-Le troisième modèle est un perceptron multicouche à deux couches cachées de 128 et 64 neurones~:
+Le troisième modèle est un perceptron multicouche à deux couches cachées, de 256 et 128 neurones dans la version retenue~:
 \begin{equation}
 h_1 = \mathrm{ReLU}(W_1 x' + b_1), \quad h_2 = \mathrm{ReLU}(W_2 h_1 + b_2), \quad \hat{s} = \sigma(w_3^{\top} h_2 + b_3)
 \label{eq:mlp}
 \end{equation}
-où $\mathrm{ReLU}(u) = \max(0, u)$ et $x'$ est le vecteur d'entrée standardisé. Contrairement aux arbres, un réseau est sensible à l'échelle des entrées~: une variable exprimée en milliers (le montant des 24~heures) dominerait une variable comprise entre 0 et 1 (le paiement de nuit). Chaque variable est donc centrée et réduite avec les statistiques de l'ensemble d'apprentissage seul~:
+où $\mathrm{ReLU}(u) = \max(0, u)$ et $x'$ est le vecteur d'entrée transformé. Contrairement aux arbres, un réseau est sensible à l'échelle et à la plage des entrées~: une variable exprimée en milliers (le montant des 24~heures) dominerait une variable comprise entre 0 et 1 (le paiement de nuit), et une valeur jamais vue à l'apprentissage peut être extrapolée sans limite (section~\ref{sec:extrapolation}). Chaque variable subit donc trois transformations, dont tous les paramètres sont estimés sur l'ensemble d'apprentissage seul~:
 \begin{equation}
-x'_j = \frac{x_j - \bar{x}_j^{\,\text{app}}}{s_j^{\text{app}}}
+\tilde{x}_j = \min\!\big(\max(x_j,\, q_j^{0,1}),\, q_j^{99,9}\big), \qquad u_j = \mathrm{sgn}(\tilde{x}_j)\,\ln(1 + |\tilde{x}_j|), \qquad x'_j = \frac{u_j - m_j}{e_j}
 \label{eq:standard}
 \end{equation}
-où $\bar{x}_j^{\,\text{app}}$ et $s_j^{\text{app}}$ sont la moyenne et l'écart-type de la variable $j$ sur l'apprentissage. Calculer ces statistiques sur l'ensemble des données ferait fuir de l'information de la validation et du test vers l'apprentissage. Les valeurs manquantes sont remplacées par la moyenne d'apprentissage, soit 0 après standardisation.
+où $q_j^{0,1}$ et $q_j^{99,9}$ sont les centiles 0,1 et 99,9 de la variable $j$, $m_j$ sa médiane et $e_j$ son écart interquartile après les deux premières étapes. Le bornage maintient le réseau dans le domaine qu'il a appris~; le logarithme signé n'est appliqué qu'aux treize variables à longue queue (montants, nombres de paiements, distances et rapports), dont il resserre la plage sans changer l'ordre des valeurs~; la médiane et l'écart interquartile résistent mieux que la moyenne et l'écart-type aux valeurs extrêmes. Calculer ces paramètres sur l'ensemble des données ferait fuir de l'information de la validation et du test vers l'apprentissage. Les valeurs manquantes sont remplacées par la médiane, soit 0 après transformation. Le tableau de bord applique la même fonction de transformation que l'apprentissage.
 
 Le réseau minimise l'entropie croisée binaire~:
 \begin{equation}
 \mathcal{L} = -\frac{1}{N} \sum_{i=1}^{N} \left[ y_i \log \hat{s}_i + (1-y_i) \log (1-\hat{s}_i) \right]
 \label{eq:bce}
 \end{equation}
-avec l'optimiseur Adam~\cite{kingma2015adam}, qui adapte le pas d'apprentissage de chaque poids à partir des moyennes mobiles de ses gradients. L'abandon (\textit{dropout}) de 20~\% des neurones à chaque pas d'apprentissage~\cite{srivastava2014dropout} limite le sur-apprentissage. L'apprentissage s'arrête lorsque l'AUC-PR de validation ne progresse plus pendant quatre époques consécutives, et les poids de la meilleure époque sont conservés.
+avec l'optimiseur Adam~\cite{kingma2015adam}, qui adapte le pas d'apprentissage de chaque poids à partir des moyennes mobiles de ses gradients. Les fraudes reçoivent un poids dix fois plus élevé que les paiements légitimes dans cette somme, pour compenser leur rareté. L'abandon (\textit{dropout}) d'une partie des neurones à chaque pas d'apprentissage~\cite{srivastava2014dropout} limite le sur-apprentissage. L'apprentissage s'arrête lorsque l'AUC-PR de validation ne progresse plus pendant six époques consécutives, et les poids de la meilleure époque sont conservés. La taille des couches, le taux d'abandon et le pas d'apprentissage ont été choisis parmi quatre configurations sur la même AUC-PR de validation.
 
 \section{Métriques d'évaluation}
 \label{sec:metriques}
@@ -132,7 +132,7 @@ où $V$ est l'ensemble des 24 variables et $v(S)$ la prédiction attendue lorsqu
 \label{sec:extrapolation}
 Les deux familles de modèles réagissent différemment à un paiement dont certaines variables dépassent les valeurs vues à l'apprentissage. Un arbre partitionne l'espace en régions bornées par des seuils appris~; au-delà de la dernière coupure, la prédiction reste celle de la feuille extrême. Le score d'un ensemble d'arbres est donc borné par les valeurs de ses feuilles, et il ne fait que saturer hors du domaine.
 
-Un réseau ReLU est au contraire une fonction affine par morceaux~: au-delà de la dernière région traversée par les données d'apprentissage, sa sortie avant la sigmoïde continue de varier linéairement, dans la direction de la dernière pente rencontrée. Si cette pente est négative pour une variable très grande, un paiement extrême peut recevoir un score presque nul. Ce comportement n'est pas un défaut de calcul mais une extrapolation~; la section~\ref{sec:cas-extrapolation} en présente un cas observé.
+Un réseau ReLU est au contraire une fonction affine par morceaux~: au-delà de la dernière région traversée par les données d'apprentissage, sa sortie avant la sigmoïde continue de varier linéairement, dans la direction de la dernière pente rencontrée. Si cette pente est négative pour une variable très grande, un paiement extrême peut recevoir un score presque nul. Ce comportement n'est pas un défaut de calcul mais une extrapolation~; la section~\ref{sec:cas-extrapolation} en présente un cas observé. Le bornage des entrées de l'équation~\eqref{eq:standard} supprime cette extrapolation~: au-delà des centiles extrêmes, le réseau voit la valeur limite et son score sature, comme celui d'un arbre.
 
 \section*{Conclusion du chapitre}
 Le problème est une classification binaire très déséquilibrée et causale. Les variables comparent chaque paiement à l'historique de son porteur, calculé en temps constant par la méthode de Welford, sans fuite d'information. Trois modèles de familles différentes sont comparés avec une même règle de seuil, sur l'AUC-PR puis sur les fausses alertes. Le chapitre suivant présente les expériences et leurs résultats.

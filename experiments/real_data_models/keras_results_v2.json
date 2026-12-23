@@ -1,0 +1,31 @@
+{
+  "model": "Keras MLP 256-128, ReLU, dropout 0.3, Adam 0.001, early stopping on validation AUC-PR, plus training frauds copied at 2-5x the amount, inputs clipped to 0.1-99.9 % of training, signed log of skewed features, robust scaling, fraud class weight 10",
+  "keras_version": "3.12.0",
+  "epochs_run": 44,
+  "train_seconds": 147,
+  "threshold": 0.7128496766090393,
+  "validation_auc_pr": 0.9264236063873648,
+  "test": {
+    "auc_pr": 0.9146800505856678,
+    "recall": 0.8948306595365418,
+    "precision": 0.7537537537537538,
+    "alerts_per_1000": 4.147129700547346,
+    "tp": 1004,
+    "fp": 328,
+    "rows": 321186,
+    "frauds": 1122,
+    "f1": 0.8182559087204564
+  },
+  "grid": [
+    {
+      "hidden": [
+        256,
+        128
+      ],
+      "dropout": 0.3,
+      "learning_rate": 0.001,
+      "epochs": 44,
+      "validation_auc_pr": 0.9264236063873648
+    }
+  ]
+}

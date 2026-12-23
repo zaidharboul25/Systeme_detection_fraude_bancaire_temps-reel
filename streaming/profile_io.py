@@ -41,7 +41,7 @@ def read_clients(spark) -> dict:
     }
 
 
-def read_silver(spark, first_day=None, last_day=None) -> list:
+def read_silver(spark, first_day=None, last_day=None, clients=None) -> list:
     """Clean transactions as engine-input dicts, sorted by (ts, id_transaction). Days are YYYY-MM-DD, inclusive."""
     frame = spark.read.option("sep", "\t").schema(SILVER_SCHEMA).csv(SILVER_PATH)
     day = frame["ts"].substr(1, 10)
@@ -49,6 +49,8 @@ def read_silver(spark, first_day=None, last_day=None) -> list:
         frame = frame.filter(day >= first_day)
     if last_day:
         frame = frame.filter(day <= last_day)
+    if clients is not None:  # a chunk of clients: the whole history of 999 clients does not fit the 2 GB driver
+        frame = frame.filter(frame["id_client"].isin(list(clients)))
     txs = []
     for r in frame.select(*TX_FIELDS).collect():
         d = r.asDict()

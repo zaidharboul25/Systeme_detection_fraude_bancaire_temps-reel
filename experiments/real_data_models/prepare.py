@@ -36,7 +36,7 @@ def build(d: pd.DataFrame) -> pd.DataFrame:
     f["log_amt"] = np.log1p(d["amt"])
     f["hour"] = ts.dt.hour
     f["dow"] = ts.dt.day_of_week
-    f["is_night"] = f["hour"].isin([22, 23, 0, 1, 2, 3]).astype("int8")
+    f["is_night"] = f["hour"].isin([22, 23, 0, 1, 2, 3, 4, 5]).astype("int8")
     f["category"] = pd.Categorical(d["category"], categories=CATEGORIES).codes.astype("int8")
     f["is_online"] = d["category"].str.endswith("_net").astype("int8")
     f["gender_f"] = (d["gender"] == "F").astype("int8")

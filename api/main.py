@@ -39,6 +39,7 @@ from api.schemas import (  # noqa: E402
 )
 from dashboard import data as dash_data  # noqa: E402
 from profile_codec import decode_state  # noqa: E402
+from api import control  # noqa: E402
 
 HBASE_HOST = os.environ.get("HBASE_HOST", dash_data.HBASE_HOST)
 HBASE_PORT = int(os.environ.get("HBASE_PORT", str(dash_data.HBASE_PORT)))
@@ -76,6 +77,10 @@ app = FastAPI(
     version="1.0.0",
     description="Read-only API wrapping HBase, Hive, Kafka/HDFS status, and ML v2 metadata.",
 )
+
+app.include_router(control.router)
+if os.environ.get("CONTROL_AUTOSTART") == "1":
+    control.autostart()
 
 app.add_middleware(
     CORSMiddleware,

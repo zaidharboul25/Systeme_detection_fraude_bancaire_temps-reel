@@ -7,6 +7,7 @@ returns the newest alerts first and is stopped by `limit` or by `row_stop`.
 from __future__ import annotations
 
 import csv
+import functools
 import json
 import os
 import sys
@@ -175,7 +176,7 @@ HIVE_INDICATORS = {
                       "WHERE day >= '2026-06-04' GROUP BY day ORDER BY day",
     "volume_per_category": "SELECT categorie, count(*) AS tx_count, round(avg(montant), 2) AS avg_montant "
                            "FROM silver_transactions GROUP BY categorie ORDER BY tx_count DESC",
-    "night_share": "SELECT canal, count(*) AS total_tx, round(sum(CASE WHEN hour(cast(ts AS timestamp)) BETWEEN 0 AND 5 "
+    "night_share": "SELECT canal, count(*) AS total_tx, round(sum(CASE WHEN (hour(cast(ts AS timestamp)) >= 22 OR hour(cast(ts AS timestamp)) < 6) "
                    "THEN 1 ELSE 0 END) * 100.0 / count(*), 2) AS night_pct FROM silver_transactions GROUP BY canal "
                    "ORDER BY night_pct DESC",
     "top_alert_clients": "SELECT id_client, count(*) AS alerts, sum(CASE WHEN severity = 'high' THEN 1 ELSE 0 END) AS high_alerts, "
@@ -184,8 +185,20 @@ HIVE_INDICATORS = {
 }
 
 
+HIVE_CACHE = EVAL_DIR / "hive_indicators.json"  # last successful load, shown while Hive is stopped to save memory
+
+
 def hive_indicators() -> dict[str, list[dict[str, Any]]]:
-    return {name: hive_query(sql) for name, sql in HIVE_INDICATORS.items()}
+    out = {name: hive_query(sql) for name, sql in HIVE_INDICATORS.items()}
+    try:
+        HIVE_CACHE.write_text(json.dumps(out, default=str))
+    except OSError:  # read-only checkout: live results still shown
+        pass
+    return out
+
+
+def saved_hive_indicators() -> tuple[dict[str, list[dict[str, Any]]], float] | None:
+    return (json.loads(HIVE_CACHE.read_text()), HIVE_CACHE.stat().st_mtime) if HIVE_CACHE.exists() else None
 
 
 # ---------------------------------------------------------------- evaluation (labels / injected frauds, local files)
@@ -215,12 +228,48 @@ def alert_precision(conn: Hbase) -> dict[str, int]:
     path = EVAL_DIR / "replay_labels.csv"
     labels = {r["id_transaction"]: int(r["is_fraud"]) for r in csv.DictReader(path.open(encoding="utf-8"))} if path.exists() else {}
     ids = [dict(c)[b"tx:id_transaction"].decode() for _, c in conn.table(ALERT_TABLE).scan(columns=[b"tx:id_transaction"])]
+    ids = [i for i in ids if not i.startswith("SIM-")]  # simulated payments have no ground truth
     tp = sum(1 for i in ids if labels.get(i) == 1)
     return {"alerts": len(ids), "tp": tp, "fp": len(ids) - tp, "frauds_in_labels": sum(labels.values())}
 
 
 # ---------------------------------------------------------------- plain-language view (client profile, reasons)
 RISK_LABEL = {"high": "High", "alert": "Medium"}  # only payments above the model threshold are stored: no "Low" row exists
+
+# Score -> observed fraud rate, measured on the validation days for the active model (ml/model_v2_calibration.json).
+# The raw score is not a probability (0.53 is ~4% fraud for this model), so labels follow the measured rate.
+def active_model() -> str:
+    """The live scorer's model: set by the Demo controls (data/eval/active_model.txt), else FRAUD_MODEL."""
+    f = EVAL_DIR / "active_model.txt"
+    m = f.read_text().strip() if f.exists() else os.environ.get("FRAUD_MODEL", "rf")
+    return m if m in ("rf", "rf24", "xgb") else "rf"
+
+
+@functools.lru_cache(maxsize=4)
+def _bands(model: str) -> list:
+    f = ROOT / "models" / model / "calibration.json" if model != "rf" else ROOT / "ml" / "model_v2_calibration.json"
+    return json.loads(f.read_text())["bands"] if f.exists() else []
+
+
+def calibration() -> list:
+    return _bands(active_model())
+
+
+def fraud_chance(score: float) -> float | None:
+    """Share of payments that were fraud at this score on the validation days; None without a calibration file."""
+    rate = None
+    for band in calibration():  # bands are sorted by their lower bound
+        if score >= band["from"]:
+            rate = band["fraud_rate"]
+    return rate
+
+
+def risk_level(alert: dict[str, Any]) -> str:
+    """High: at least half of such payments were fraud; Medium: at least 15%; Low: below. Falls back to the scorer's severity."""
+    chance = fraud_chance(alert["proba"]) if calibration() else None
+    if chance is None:
+        return RISK_LABEL.get(alert.get("severity", ""), alert.get("severity", ""))
+    return "High" if chance >= 0.5 else "Medium" if chance >= 0.15 else "Low"
 
 
 def client_profile(conn: Hbase, id_client: str) -> dict[str, Any] | None:
@@ -249,7 +298,7 @@ def why_flagged(alert: dict[str, Any], profile: dict[str, Any] | None) -> str:
     if profile and alert.get("ville") and alert["ville"] != profile["home_city"]:
         reasons.append(f"away from home city {profile['home_city']}")
     hour = int(str(alert.get("ts", ""))[11:13] or -1) if len(str(alert.get("ts", ""))) >= 13 else -1
-    if 0 <= hour < 6:
+    if hour >= 22 or 0 <= hour < 6:
         reasons.append(f"at night ({hour:02d}:00)")
     usual = profile and profile["usual_amount"]
     if usual and alert["montant_mad"] >= 3 * usual:

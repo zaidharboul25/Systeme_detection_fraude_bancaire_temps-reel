@@ -74,6 +74,14 @@ init_kafka() {
     --partitions 3 \
     --replication-factor 1
 
+  # results of simulated payments (generator/simulate.py), read by the dashboard's simulator page
+  docker exec fraud-kafka /opt/kafka/bin/kafka-topics.sh \
+    --bootstrap-server "${KAFKA_INTERNAL_BOOTSTRAP}" \
+    --create --if-not-exists \
+    --topic sim_results \
+    --partitions 1 \
+    --replication-factor 1
+
   echo "[init_storage] Verifying Kafka topics via EXTERNAL listener (${KAFKA_EXTERNAL_BOOTSTRAP}):"
   docker exec fraud-kafka /opt/kafka/bin/kafka-topics.sh \
     --bootstrap-server "${KAFKA_EXTERNAL_BOOTSTRAP}" \

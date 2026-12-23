@@ -22,7 +22,7 @@ Une approche classique consiste à charger les paiements de la journée dans un 
     \midrule
     Modèle exécuté en batch la nuit                          & Délai de plusieurs heures, la rafale passe                    & Scoring de chaque paiement en quelques secondes \\
     Règles fixes en temps réel                               & Ignorent l'historique du porteur, beaucoup de fausses alertes & 24 variables calculées par porteur à partir de son historique \\
-    Modèle entraîné hors ligne et réécrit pour la production & Écart entre le modèle évalué et celui qui tourne              & Même code de variables hors ligne et en direct, écart mesuré à $5\times10^{-10}$ \\
+    Modèle entraîné hors ligne et réécrit pour la production & Écart entre le modèle évalué et celui qui tourne              & Même code de variables hors ligne et en direct, écart mesuré à $2{,}3\times10^{-10}$ \\
     \bottomrule
   \end{tabular}
 \end{table}
@@ -54,11 +54,11 @@ Le tableau~\ref{tab:criteres} met en regard chaque critère chiffré et le résu
     \toprule
     \textbf{Critère}                             & \textbf{Cible} & \textbf{Résultat}                                        & \textbf{Atteint} \\
     \midrule
-    Rappel sur la classe fraude                  & $\ge 0{,}80$   & 0,895 (XGBoost, test)                                    & oui \\
+    Rappel sur la classe fraude                  & $\ge 0{,}80$   & 0,899 (XGBoost, test)                                    & oui \\
     Délai de l'envoi à l'alerte                  & $< 5$~s        & 2,8~s en médiane, 6,9~s au 95\textsuperscript{e} centile & en médiane \\
     Comparaison avec Keras sur les mêmes données & réalisée       & 3 modèles sur 321~186 paiements                          & oui \\
     Perte ou doublon après un arrêt              & aucun          & 0 perdu, 0 doublon                                       & oui \\
-    Écart production / hors ligne                & négligeable    & $5\times10^{-10}$                                        & oui \\
+    Écart production / hors ligne                & négligeable    & $2{,}3\times10^{-10}$                                    & oui \\
     \bottomrule
   \end{tabular}
 \end{table}

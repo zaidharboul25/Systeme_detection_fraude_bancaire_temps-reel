@@ -16,7 +16,7 @@ ENV SPARK_HOME=/opt/spark \
 
 # Install curl + Python happybase/kafka/numpy (for Spark MLlib), and pre-bundle Spark Kafka 0-10 connector JARs
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates netcat-openbsd \
-    && pip3 install --no-cache-dir happybase==1.2.0 kafka-python-ng==2.2.3 numpy==1.24.4 \
+    && pip3 install --no-cache-dir happybase==1.2.0 kafka-python-ng==2.2.3 numpy==1.24.4 xgboost-cpu==2.1.4 \
     && curl -fsSL "${MAVEN_BASE}/org/apache/spark/spark-sql-kafka-0-10_${SCALA_BINARY_VERSION}/${SPARK_VERSION}/spark-sql-kafka-0-10_${SCALA_BINARY_VERSION}-${SPARK_VERSION}.jar" \
         -o "${SPARK_HOME}/jars/spark-sql-kafka-0-10_${SCALA_BINARY_VERSION}-${SPARK_VERSION}.jar" \
     && curl -fsSL "${MAVEN_BASE}/org/apache/spark/spark-token-provider-kafka-0-10_${SCALA_BINARY_VERSION}/${SPARK_VERSION}/spark-token-provider-kafka-0-10_${SCALA_BINARY_VERSION}-${SPARK_VERSION}.jar" \

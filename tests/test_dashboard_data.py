@@ -2,6 +2,7 @@
 
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dashboard"))
@@ -49,3 +50,15 @@ class WhyFlaggedTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RiskLevelTest(unittest.TestCase):
+    def test_bands_follow_measured_fraud_rate(self):
+        bands = [{"from": 0.0, "fraud_rate": 0.001}, {"from": 0.55, "fraud_rate": 0.155}, {"from": 0.65, "fraud_rate": 0.667}]
+        with mock.patch.object(data, "calibration", lambda: bands):
+            self.assertEqual(data.fraud_chance(0.53), 0.001)
+            self.assertEqual(data.risk_level({"proba": 0.53, "severity": "high"}), "Low")
+            self.assertEqual(data.risk_level({"proba": 0.6, "severity": "high"}), "Medium")
+            self.assertEqual(data.risk_level({"proba": 0.7, "severity": "alert"}), "High")
+        with mock.patch.object(data, "calibration", lambda: []):
+            self.assertEqual(data.risk_level({"proba": 0.53, "severity": "high"}), "High")

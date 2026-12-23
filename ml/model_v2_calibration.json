@@ -1,0 +1,13 @@
+{
+  "source": "fraud rate per score band on the validation days (hdfs:///tmp/fraud_v2_random_forest_validation_scores, 46,104 payments), model /models/v2",
+  "bands": [
+    {"from": 0.0,   "payments": 44575, "frauds": 27, "fraud_rate": 0.001},
+    {"from": 0.452, "payments": 449,   "frauds": 11, "fraud_rate": 0.024},
+    {"from": 0.48,  "payments": 373,   "frauds": 18, "fraud_rate": 0.048},
+    {"from": 0.515, "payments": 228,   "frauds": 10, "fraud_rate": 0.044},
+    {"from": 0.55,  "payments": 207,   "frauds": 32, "fraud_rate": 0.155},
+    {"from": 0.6,   "payments": 103,   "frauds": 41, "fraud_rate": 0.398},
+    {"from": 0.65,  "payments": 57,    "frauds": 38, "fraud_rate": 0.667},
+    {"from": 0.7,   "payments": 112,   "frauds": 98, "fraud_rate": 0.875}
+  ]
+}

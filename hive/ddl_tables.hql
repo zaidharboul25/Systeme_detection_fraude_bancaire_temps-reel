@@ -40,6 +40,7 @@ FIELDS TERMINATED BY '\t'
 STORED AS TEXTFILE
 LOCATION 'hdfs://namenode:9000/datalake/silver/transactions';
 
+SET hive.msck.repair.batch.size=50;  -- 730 daily partitions (999 clients): one big metastore call times out
 MSCK REPAIR TABLE silver_transactions;
 
 -- 2. Silver Rejected / Quarantined Records (from Pig regex validation)
@@ -74,7 +75,7 @@ SELECT
     ROUND(AVG(montant), 2) AS avg_montant,
     SUM(CASE WHEN is_burst = 1 THEN 1 ELSE 0 END) AS burst_tx_count,
     SUM(CASE WHEN pays <> 'MA' THEN 1 ELSE 0 END) AS foreign_tx_count,
-    SUM(CASE WHEN HOUR(CAST(ts AS TIMESTAMP)) BETWEEN 0 AND 5 THEN 1 ELSE 0 END) AS night_tx_count,
+    SUM(CASE WHEN (HOUR(CAST(ts AS TIMESTAMP)) >= 22 OR HOUR(CAST(ts AS TIMESTAMP)) < 6) THEN 1 ELSE 0 END) AS night_tx_count,
     day
 FROM silver_transactions
 GROUP BY day;

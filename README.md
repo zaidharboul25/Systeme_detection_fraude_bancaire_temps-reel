@@ -72,3 +72,15 @@ docker compose -f infra/docker-compose.yml --profile batch up -d --no-deps hive-
 docker exec fraud-hive /opt/hive/bin/beeline -u jdbc:hive2://localhost:10000 -f /workspace/hive/hbase_alertes.hql
 python hive/run_hbase_queries.py
 ```
+
+## Running the demo without a terminal
+
+- **Start and stop.** `bash infra/start.sh` once creates the containers. After that, `bash infra/stop.sh` only stops them (`--remove` deletes them, `--volumes` also wipes the data). Stopped containers stay listed in Docker Desktop under the project `fraud-detection-bd`: press Start on the project to bring everything back.
+- **The live scorer starts itself.** When the API container comes up, it waits for HBase and Spark to be healthy, then starts the scorer with the last model used (`data/eval/active_model.txt`, else `FRAUD_MODEL` from `infra/.env`).
+- **Everything else is a button** in the dashboard (http://localhost:8502):
+  - *Demo controls*: start or switch the scorer model (XGBoost, fair Random Forest, Zaid's Random Forest), replay the test period, and reset the live state (asks for confirmation).
+  - *Pipeline*: the live path and the batch path as a graph, with each stage's state and numbers.
+  - *Batch jobs*: the last Pig, MapReduce and Hive runs and Hive's 10 query results, with a confirmed *Run again* per job.
+  - *Import a dataset*: upload labelled payments (or use `data/samples/import_sample.csv`, made by `generator/make_import_sample.py`), stream them through Kafka and get the confusion matrix, precision, recall, F1, AUC-PR and alerts per 1,000.
+  - *Simulate payments*: one payment by hand, or an automatic generator with speed and fraud share.
+- The buttons run fixed commands only (`api/control.py`): the API container has the Docker socket and the docker client, and there is no free-text command.

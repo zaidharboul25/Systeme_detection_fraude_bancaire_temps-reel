@@ -4,20 +4,20 @@
 
 Ce projet avait pour but de détecter la fraude à la carte au moment du paiement, à partir de l'historique de chaque porteur, sur une plateforme Big Data complète. Le système réalisé relie une couche batch (HDFS, Pig, MapReduce, Hive), une couche temps réel (Kafka, Spark Structured Streaming, HBase) et une couche de restitution (API et tableau de bord).
 
-Sur 1~852~394 paiements de 999 porteurs, découpés par date, trois modèles ont été comparés avec les mêmes 24 variables et la même règle de seuil. XGBoost a été retenu~: sur 321~186 paiements de test, il obtient une AUC-PR de 0,974, détecte 89,5~\% des fraudes et ne produit que 25 fausses alertes, contre 77 pour le réseau Keras et 399 pour la forêt aléatoire Spark. En production, il donne les mêmes scores qu'hors ligne, à $5\times10^{-10}$ près. Le traitement en flux note un paiement en 2,8~s en médiane, reprend sans perte ni doublon après un arrêt normal ou brutal, et ses 1~029 alertes sont lisibles à la fois par l'API, par HBase et par Hive.
+Sur 1~852~394 paiements de 999 porteurs, découpés par date, trois modèles ont été comparés avec les mêmes 24 variables et la même règle de seuil. XGBoost a été retenu~: sur 321~186 paiements de test, il obtient une AUC-PR de 0,973, détecte 89,9~\% des fraudes et ne produit que 30 fausses alertes, contre 71 pour le réseau Keras et 350 pour la forêt aléatoire Spark. En production, il donne les mêmes scores qu'hors ligne, à $2{,}3\times10^{-10}$ près. Le traitement en flux note un paiement en 2,8~s en médiane, reprend sans perte ni doublon après un arrêt normal ou brutal, et ses 1~039 alertes sont lisibles à la fois par l'API, par HBase et par Hive.
 
 \section*{Limites}
 \begin{itemize}
   \item \textbf{Latence.} Le 95\textsuperscript{e} centile, 6,9~s, dépasse l'objectif de 5~s, à cause de l'attente entre micro-lots sur un seul ordinateur portable.
   \item \textbf{Données synthétiques.} Les fraudes du simulateur sont plus régulières que les fraudes réelles~; les scores obtenus ne préjugent pas de la performance sur des données bancaires.
-  \item \textbf{Extrapolation du réseau Keras.} Sur des paiements très éloignés des données d'apprentissage, le réseau peut donner un score presque nul à un paiement manifestement suspect.
+  \item \textbf{Réseau Keras hors domaine.} Le premier réseau donnait un score presque nul à des paiements manifestement suspects très éloignés des données d'apprentissage. Le bornage et la transformation des entrées corrigent ce défaut, mais au-delà de 5~000~USD le score du réseau retenu reste sous son seuil d'alerte, et la distance au domicile n'influe presque plus. Un essai complémentaire, qui ajoute à l'apprentissage des copies des fraudes avec un montant multiplié par 2 à 5, supprime cette baisse (score supérieur à 99~\% de 2~000 à 28~000~USD) mais fait chuter l'AUC-PR de test à 0,915 et monte les fausses alertes à 328 ; il n'a pas été retenu.
   \item \textbf{Un seul nœud.} Tous les services tournent sur une machine~; la montée en charge sur une grappe n'a pas été mesurée.
 \end{itemize}
 
 \section*{Perspectives}
 \begin{itemize}
   \item réduire la latence en passant au mode de traitement continu ou en gardant l'état des porteurs en mémoire dans Spark~;
-  \item borner les entrées du réseau Keras à l'intervalle d'apprentissage avant tout usage en direct~;
+  \item apprendre au réseau Keras le lien entre très grands montants et fraude, au-delà des montants présents dans les données, par exemple par des contraintes de monotonie~;
   \item entraîner et évaluer les modèles sur des données réelles anonymisées, et réentraîner régulièrement pour suivre l'évolution des fraudes~;
   \item déployer la plateforme sur une grappe de plusieurs nœuds et mesurer le débit maximal~;
   \item ajouter le retour des analystes (alerte confirmée ou rejetée) pour enrichir les étiquettes.

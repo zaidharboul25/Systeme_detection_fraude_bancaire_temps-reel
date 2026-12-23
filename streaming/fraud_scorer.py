@@ -37,6 +37,7 @@ from feature_engine import (
 from profile_codec import decode_state, encode_state
 from profile_io import HDFS, TABLE, connect
 from tx_validation import validate_message
+import xgb_features as xf
 
 METADATA_PATH = f"{HDFS}/models/v2/metadata.json"
 MODEL_PATH = f"{HDFS}/models/v2"
@@ -94,8 +95,11 @@ def parse_args():
     parser.add_argument("--starting-offsets", default="earliest", help="earliest | latest | JSON | @file.json (file maps topic -> partition -> offset)")
     parser.add_argument("--max-offsets-per-trigger", type=int, default=0, help="0 = unlimited")
     parser.add_argument("--trigger-seconds", type=float, default=1.0)
-    parser.add_argument("--dedupe-watermark", default="10 minutes")
+    # 7 days of event time: replays compress 108 days into ~27 min, so 10 minutes dropped ~9% of payments as late
+    parser.add_argument("--dedupe-watermark", default="7 days")
     parser.add_argument("--batch-retries", type=int, default=3)
+    parser.add_argument("--model", choices=["rf", "xgb", "rf24"], default=os.environ.get("FRAUD_MODEL", "rf"),
+                        help="rf: Zaid's Spark Random Forest /models/v2; xgb / rf24: models/<name> (XGBoost booster) with streaming/xgb_features.py")
     return parser.parse_args()
 
 
@@ -110,9 +114,19 @@ def iso_ms(ms: int) -> str:
     return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{ms % 1000:03d}Z"
 
 
+MODELS = "/workspace/models"  # xgb and rf24 live in models/<name>/ (model.json, metadata.json, calibration.json)
+XGB_CLIENTS = "/workspace/data/raw/clients_xgb.csv"
+XGB_CELL = b"stats:xgb"  # per-client XGBoost state, written in the same put as the rest of profils
+
+
 class Scorer:
     def __init__(self, spark, args):
         self.spark, self.args = spark, args
+        self.kind = args.model
+        self.booster_model = self.kind != "rf"
+        if self.booster_model:
+            self.init_xgb()
+            return
         metadata = json.loads("\n".join(r["value"] for r in spark.read.text(METADATA_PATH).collect()))
         if metadata.get("pipeline_hdfs_path") != "/models/v2" or not metadata.get("active_model"):
             raise RuntimeError("/models/v2/metadata.json must describe the active /models/v2 model")
@@ -138,6 +152,50 @@ class Scorer:
         self.warm_up()
         print(f"[scorer] model={MODEL_PATH} features={len(self.feature_names)} threshold={self.threshold} "
               f"high_severity_threshold={self.high_threshold}", flush=True)
+
+    def init_xgb(self):
+        import csv
+        import numpy as np
+        import xgboost
+        self.np = np
+        XGB_DIR = f"{MODELS}/{self.kind}"
+        metadata = json.load(open(f"{XGB_DIR}/metadata.json"))
+        if metadata.get("xgboost_version", "").split(".")[:2] != xgboost.__version__.split(".")[:2]:
+            raise RuntimeError(f"model saved by XGBoost {metadata.get('xgboost_version')}, runtime is {xgboost.__version__}")
+        if metadata["features"] != xf.FEATURES:
+            raise RuntimeError("models/xgb/metadata.json features differ from streaming/xgb_features.py")
+        self.threshold = float(metadata["threshold"])
+        self.high_threshold = float(metadata["high_severity_threshold"])
+        self.booster = xgboost.Booster(model_file=f"{XGB_DIR}/model.json")
+        with open(XGB_CLIENTS, encoding="utf-8") as fh:
+            self.statics = {row["id_client"]: xf.static_from_row(row) for row in csv.DictReader(fh)}
+        self.feature_names = xf.FEATURES
+        self.producer = KafkaProducer(bootstrap_servers=[self.args.bootstrap], key_serializer=lambda k: k.encode("utf-8"),
+                                      value_serializer=lambda v: v.encode("utf-8"), acks=1, linger_ms=0)
+        self.connection, self._query_id, self.last_put_ms, self.timing = None, None, 0, {}
+        self.booster.inplace_predict(np.zeros((1, len(xf.FEATURES))))  # warm-up
+        print(f"[scorer] model={self.kind} {XGB_DIR}/model.json features={len(xf.FEATURES)} threshold={self.threshold} "
+              f"high_severity_threshold={self.high_threshold} clients={len(self.statics)}", flush=True)
+
+    def score_xgb(self, feature_rows, by_id, xstates):
+        """Features payment by payment (time order per client), then one XGBoost call for the batch."""
+        t = time.perf_counter()
+        order = sorted(feature_rows, key=lambda r: by_id[r.id_transaction]["ts"])
+        ids, matrix = [], []
+        for r in order:
+            tx = by_id[r.id_transaction]
+            raw = json.loads(tx["_raw"])
+            st = self.statics.get(tx["id_client"]) or {"gender_f": 0, "log_city_pop": 0.0, "lat": 0.0, "long": 0.0, "dob_t": 0}
+            lat, lon = float(raw.get("merch_lat", st["lat"])), float(raw.get("merch_long", st["long"]))  # no position: home
+            state = xstates.setdefault(tx["id_client"], xf.empty_state())
+            matrix.append(xf.features(state, st, tx["ts"], tx["montant"], tx["categorie"], lat, lon))
+            xf.update(state, st, tx["ts"], tx["montant"], tx["categorie"], lat, lon)
+            ids.append(r.id_transaction)
+        self.timing["engine_xgb_ms"] = (time.perf_counter() - t) * 1000
+        t = time.perf_counter()
+        p = self.booster.inplace_predict(self.np.array(matrix, dtype=float)) if matrix else []
+        self.timing["model_ms"] = (time.perf_counter() - t) * 1000
+        return {i: float(v) for i, v in zip(ids, p)}
 
     def warm_up(self):
         """Run the model and the Parquet writer once on dummy rows so the first real batch is not a cold JVM/codegen."""
@@ -221,21 +279,34 @@ class Scorer:
 
         t0 = time.perf_counter()
         clients = sorted({tx["id_client"] for tx in txs})
-        states = {}
+        states, xstates = {}, {}
         for key, cells in table.rows([c.encode() for c in clients], columns=[b"ref", b"stats"]):
             states[key.decode()] = decode_state(cells)
+            if XGB_CELL in cells:
+                xstates[key.decode()] = json.loads(cells[XGB_CELL])
         self.timing["hbase_get_ms"] = (time.perf_counter() - t0) * 1000
 
         t0 = time.perf_counter()
-        feature_rows, new_states, engine_rejects = process_batch_checked(states, txs, self.feature_names)
+        feature_rows, new_states, engine_rejects = process_batch_checked(states, txs, [] if self.booster_model else self.feature_names)  # boosters: own features (xgb_features)
         rejects.extend((tx["_raw"], reason) for tx, reason in engine_rejects)
         by_id = {tx["id_transaction"]: tx for tx in txs}
         self.timing["engine_ms"] = (time.perf_counter() - t0) * 1000
 
-        probas = self.score(feature_rows)
+        probas = self.score_xgb(feature_rows, by_id, xstates) if self.booster_model else self.score(feature_rows)
 
         alerts = [(by_id[r.id_transaction], probas[r.id_transaction]) for r in feature_rows
                   if probas[r.id_transaction] >= self.threshold]
+        # simulator (generator/simulate.py, dashboard page): every SIM- result, alert or not, for the page to show
+        for r in feature_rows:
+            if r.id_transaction.startswith("SIM-"):
+                p = probas[r.id_transaction]
+                self.producer.send("sim_results", key=r.id_client, value=json.dumps({
+                    "id_transaction": r.id_transaction, "proba": p, "alert": p >= self.threshold, "model": self.kind,
+                    "severity": "high" if p >= self.high_threshold else ("alert" if p >= self.threshold else "none")}))
+        for tx, reason in engine_rejects:
+            if str(tx.get("id_transaction", "")).startswith("SIM-"):
+                self.producer.send("sim_results", key=tx["id_client"], value=json.dumps(
+                    {"id_transaction": tx["id_transaction"], "rejected": reason, "model": self.kind}))
         t0 = time.perf_counter()
         alertes, live = self.tables().table("alertes"), self.tables().table("alertes_live")
         scored_at = int(time.time() * 1000)
@@ -291,7 +362,10 @@ class Scorer:
         self.last_put_ms = max(int(time.time() * 1000), self.last_put_ms + 1)
         with table.batch(batch_size=1000, timestamp=self.last_put_ms) as b:  # profils and the batch marker go out in the same mutation call
             for client, state in new_states.items():
-                b.put(client.encode(), encode_state(state))
+                cells = encode_state(state)
+                if self.booster_model and client in xstates:
+                    cells[XGB_CELL] = json.dumps(xstates[client]).encode()
+                b.put(client.encode(), cells)
             b.put(MARKER_ROW, {MARKER_CELL: batch_id.to_bytes(8, "big", signed=True),
                                MARKER_QUERY_CELL: query_id.encode(),
                                METRICS_CELL: json.dumps(self.next_metrics(marker, query_id, records, feature_rows, alerts, rejects)).encode()})

@@ -90,14 +90,10 @@ while [ "$ELAPSED" -lt "$MAX_WAIT" ]; do
   ELAPSED=$((ELAPSED + 4))
 done
 
-# Live scorer runs inside fraud-spark; it resumes from its checkpoint, so a restart does not rescore.
+# The live scorer (inside fraud-spark) is started by the API container once HBase and Spark are healthy
+# (api/control.py autostart), so it also starts when the stack is started from Docker Desktop.
 if [[ " ${PROFILE_ARGS[*]} " == *" stream "* ]]; then
-  if docker exec fraud-spark pgrep -f fraud_scorer.py >/dev/null 2>&1; then
-    echo "[start.sh] Live scorer already running."
-  else
-    echo "[start.sh] Starting the live scorer..."
-    bash "${SCRIPT_DIR}/../streaming/run_scorer.sh" start
-  fi
+  echo "[start.sh] The API starts the live scorer when HBase and Spark are ready (Demo controls page)."
   echo "[start.sh] Dashboard: http://localhost:8502   API: http://localhost:8000/docs"
 fi
 

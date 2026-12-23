@@ -11,13 +11,32 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data  # noqa: E402
+from simulator import simulator_page  # noqa: E402
+from compare_page import compare_page  # noqa: E402
+from controls_page import NAMES, controls_page  # noqa: E402
+from pipeline_page import pipeline_page  # noqa: E402
+from batch_page import batch_page  # noqa: E402
+from import_page import import_page  # noqa: E402
+import prediction_page as prediction_mod  # noqa: E402
+import simulator  # noqa: E402
+from prediction_page import prediction_page  # noqa: E402
 
 REFRESH_S = 2
+# Streamlit has no Python call to change the theme, so the button picks it in Streamlit's own menu (as in ReqMind)
+SWITCH_THEME = """<script>{
+const menu = document.querySelector('[data-testid="stMainMenuButton"]');
+menu.click();
+setTimeout(() => {
+  document.querySelector('[data-testid="stMainMenuItem-theme-THEME"]').click();
+  if (document.querySelector('[data-testid="stMainMenuPopover"]')) menu.click();
+}, 150);
+}</script>"""
 RISK_COLOURS = {"High": "background-color: #fde2e1; color: #8a1c13", "Medium": "background-color: #fff1d6; color: #7a4a00"}
 CHANNELS = {"en_ligne": "online", "carte_presente": "card in shop", "mobile": "mobile", "distributeur": "cash machine"}
 
@@ -45,7 +64,8 @@ def alerts_frame(rows: list[dict], with_client: bool = True) -> pd.DataFrame:
     for r in rows:
         p = profile(r["id_client"])
         out.append({
-            "Risk": data.RISK_LABEL.get(r.get("severity", ""), r.get("severity", "")),
+            "Risk": data.risk_level(r),
+            "Chance it's fraud": data.fraud_chance(r["proba"]) if data.calibration() else r["proba"],
             "Payment time": str(r["ts"]).replace("T", " "),
             **({"Client": r["id_client"]} if with_client else {}),
             f"Amount ({data.CURRENCY})": r["montant_mad"],
@@ -54,7 +74,6 @@ def alerts_frame(rows: list[dict], with_client: bool = True) -> pd.DataFrame:
             "Shop type": str(r["categorie"]).replace("_", " "),
             "How": CHANNELS.get(r["canal"], r["canal"]),
             "Why it stands out": data.why_flagged(r, p),
-            "Risk score": r["proba"],
         })
     return pd.DataFrame(out)
 
@@ -66,10 +85,11 @@ def show_alerts(rows: list[dict], with_client: bool = True, height: int | str = 
         hide_index=True, width="stretch", height=height,
         column_config={
             f"Amount ({data.CURRENCY})": st.column_config.NumberColumn(format="%.2f"),
-            "Risk score": st.column_config.ProgressColumn(
-                min_value=0.0, max_value=1.0, format="%.2f",
-                help="The model's estimated chance that the payment is fraud (0 = normal, 1 = fraud)."),
-            "Why it stands out": st.column_config.TextColumn(width="large"),
+            "Chance it's fraud": st.column_config.ProgressColumn(
+                min_value=0.0, max_value=1.0, format="percent",
+                help="Share of payments with a similar model score that turned out to be fraud, "
+                     "measured on days the model was not trained on. High: 50% or more; Medium: 15% or more."),
+            "Why it stands out": st.column_config.TextColumn(width="medium"),
         },
     )
 
@@ -93,8 +113,11 @@ def live_overview() -> None:
     try:
         k = data.kpis(conn)
         m = data.scorer_metrics(conn)
-        rows = data.latest_alerts(conn, st.session_state.get("rows", 25),
-                                  "high" if st.session_state.get("high_only", True) else "all")
+        n = st.session_state.get("rows", 25)
+        if st.session_state.get("high_only", True):  # High follows the measured fraud rate, so filter here
+            rows = [a for a in data.latest_alerts(conn, 5000, "all") if data.risk_level(a) == "High"][:n]
+        else:
+            rows = data.latest_alerts(conn, n, "all")
     except Exception as exc:  # the next tick retries; the connection is rebuilt by data.Hbase
         st.warning(f"The fraud database is not answering right now; retrying every {REFRESH_S} s ({type(exc).__name__}).")
         return
@@ -119,14 +142,18 @@ def live_overview() -> None:
 # ---------------------------------------------------------------- client lookup
 def client_page() -> None:
     st.title("Look up a client")
-    st.markdown("Type a client number to see their habits next to the payments that were flagged.")
-    client = st.text_input("Client number", placeholder="for example C001138", max_chars=12).strip().upper()
+    st.markdown("Find a client by name, by the last 4 digits of their card or by client number, and see their habits "
+                "next to the payments that were flagged.")
+    d = prediction_mod.client_directory()
+    label = {r.c_id: f"{r.name} · •••• {str(r.card)[-4:]} · {r.c_id}" for r in d.itertuples()}
+    client = st.selectbox("Client", list(label), index=None, format_func=label.get, key="lookup_client",
+                          placeholder="Type a name, the last 4 card digits or a client number (C001138)")
     if not client:
-        st.caption("Client numbers start with C followed by six digits. You can copy one from the overview table.")
+        st.caption("Start typing: the list narrows as you type. Client numbers are also in the overview table.")
         return
     try:
         p = data.client_profile(hbase(), client)
-        history = data.client_history(hbase(), client, 50)
+        history = data.client_history(hbase(), client, 500)
     except Exception as exc:
         st.warning(f"The fraud database is not answering right now ({type(exc).__name__}). Try again in a moment.")
         return
@@ -144,12 +171,119 @@ def client_page() -> None:
         st.caption(f"Age {p['age']}, {p['segment']} customer since {p['client_since']}. "
                    f"Usual amount = average of all their payments. Last payment: {when(p['last_ts'], 's')}. "
                    f"Latest amounts ({data.CURRENCY}): " + ", ".join(f"{a:,.2f}" for a in p["last_amounts"]) + ".")
-    st.subheader("Flagged payments for this client")
-    if history:
-        show_alerts(history, with_client=False)
-        st.caption("Compare *Paid in* and *Amount* with the client's home city and usual amount above.")
-    else:
-        st.info("No alert for this client.", icon=":material/check_circle:")
+    try:
+        sims = simulator.sim_results_for(client)
+    except Exception:  # Kafka down: the page still shows the profile and alerts
+        sims = []
+    payments = client_payments(client, history, sims)
+    st.subheader("Payments for this client")
+    if payments.empty:
+        st.info("No alert and no simulated payment for this client.", icon=":material/check_circle:")
+        return
+    f = payment_filters(payments)
+    st.caption(f"{len(f)} of {len(payments)} payments. Click a row to open its details")
+    pick = st.dataframe(
+        f[["Payment time", "Payment", "Source", "Amount", "Shop type", "Paid in", "Score", "Decision"]],
+        hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="client_rows",
+        column_config={"Amount": st.column_config.NumberColumn(f"Amount ({data.CURRENCY})", format="%.2f"),
+                       "Score": st.column_config.NumberColumn("Live score", format="%.4f"),
+                       "Payment time": st.column_config.DatetimeColumn(format="D MMM YYYY, HH:mm")})
+    rows = pick.selection.rows
+    if rows:
+        payment_details(client, f.iloc[rows[0]], p)
+
+
+def client_payments(client: str, alerts: list[dict], sims: list[dict]) -> pd.DataFrame:
+    """Alerts (HBase) and simulated payments (Kafka sim_results, details read back from `transactions`) as one list."""
+    out = [{"Payment": a["id_transaction"], "ts": a["ts"], "Amount": a["montant_mad"], "shop": a["categorie"],
+            "ville": a["ville"], "pays": a["pays"], "canal": a["canal"], "Score": a["proba"], "Decision": "Alert",
+            "Source": "Simulated" if a["id_transaction"].startswith("SIM-") else "Replay", "model": "xgb",
+            "latency_ms": a.get("latency_ms"), "lat": None, "lon": None} for a in alerts]
+    flagged = {a["id_transaction"] for a in alerts}
+    rest = [x for x in sims if x["id_transaction"] not in flagged]
+    try:
+        sent = simulator.sim_payments(rest) if rest else {}
+    except Exception:
+        sent = {}
+    for x in rest:
+        tx = sent.get(x["id_transaction"], {})
+        out.append({"Payment": x["id_transaction"], "ts": tx.get("ts"), "Amount": tx.get("montant"),
+                    "shop": tx.get("categorie"), "ville": tx.get("ville"), "pays": tx.get("pays"), "canal": tx.get("canal"),
+                    "Score": x.get("proba"), "Source": "Simulated", "model": x.get("model"), "latency_ms": None,
+                    "Decision": "Rejected" if x.get("rejected") else ("Alert" if x.get("alert") else "No alert"),
+                    "lat": tx.get("merch_lat"), "lon": tx.get("merch_long")})
+    d = pd.DataFrame(out)
+    if d.empty:
+        return d
+    d["Payment time"] = pd.to_datetime(d["ts"], errors="coerce")
+    d["Shop type"] = d["shop"].fillna("-").astype(str).str.replace("_", " ")
+    d["Paid in"] = [f"{v} ({c})" if isinstance(v, str) else "-" for v, c in zip(d["ville"], d["pays"])]
+    return d.sort_values("Payment time", ascending=False, na_position="last").reset_index(drop=True)
+
+
+def payment_filters(d: pd.DataFrame) -> pd.DataFrame:
+    with st.container(border=True):
+        c1, c2, c3, c4 = st.columns([3, 3, 2, 2])
+        days = d["Payment time"].dropna()
+        if len(days):
+            lo, hi = days.min().date(), days.max().date()
+            span = c1.date_input("Payment date", (lo, hi), min_value=lo, max_value=hi, key="cp_days")
+        amt_hi = float(d["Amount"].max()) if d["Amount"].notna().any() else 0.0
+        amount = c2.slider(f"Amount ({data.CURRENCY})", 0.0, max(amt_hi, 1.0), (0.0, max(amt_hi, 1.0)), key="cp_amount")
+        decision = c3.pills("Decision", ["Alert", "No alert", "Rejected"], selection_mode="multi",
+                            default=["Alert", "No alert", "Rejected"], key="cp_decision")
+        source = c4.pills("Source", ["Simulated", "Replay"], selection_mode="multi", default=["Simulated", "Replay"],
+                          key="cp_source", help="Simulated: sent from Simulate payments (SIM- ids). Replay: the Kaggle "
+                                                "payments replayed through the pipeline")
+    keep = d["Decision"].isin(decision) & d["Source"].isin(source)
+    keep &= d["Amount"].isna() | d["Amount"].between(*amount)
+    if len(days) and isinstance(span, tuple) and len(span) == 2:
+        day = d["Payment time"].dt.date
+        keep &= d["Payment time"].isna() | ((day >= span[0]) & (day <= span[1]))
+    return d[keep]
+
+
+def payment_details(client: str, r: pd.Series, p: dict | None) -> None:
+    with st.container(border=True):
+        st.markdown(f"**Payment {r['Payment']}**  \n{r['Source']} payment, scored live by "
+                    f"{NAMES.get(r['model'], r['model'] or 'the model')}")
+        with st.container(horizontal=True):
+            st.metric("Amount", f"{r['Amount']:,.2f} {data.CURRENCY}" if pd.notna(r["Amount"]) else "-", border=True)
+            st.metric("When", f"{r['Payment time']:%d %b %Y, %H:%M}" if pd.notna(r["Payment time"]) else "-", border=True)
+            st.metric("Live score", f"{r['Score']:.2%}" if pd.notna(r["Score"]) else "-", border=True)
+            st.metric("Decision", r["Decision"], border=True)
+        bits = [f"Shop type: {r['Shop type']}", f"paid in {r['Paid in']}",
+                f"how: {CHANNELS.get(r['canal'], r['canal'])}" if isinstance(r["canal"], str) else None,
+                f"alert stored {r['latency_ms'] / 1000:.1f} s after the payment reached Kafka" if pd.notna(r["latency_ms"]) else None]
+        st.markdown(" · ".join(b for b in bits if b))
+        if pd.notna(r["Amount"]):
+            st.markdown("**What stands out against the client's habits:** " + data.why_flagged(
+                {"pays": r["pays"], "ville": r["ville"], "ts": r["ts"], "montant_mad": r["Amount"]}, p))
+        if pd.isna(r["Amount"]) or not isinstance(r["shop"], str):
+            st.caption("The payment's own fields are no longer in Kafka, so only the live score is shown")
+            return
+        try:  # the payment's 24 features, from the card's real payments before it
+            d = prediction_mod.client_directory()
+            card = int(d.loc[d["c_id"] == client, "card"].iloc[0])
+            row = prediction_mod._clients().loc[card]
+            static = prediction_mod.explain.xf.static_from_row(row.to_dict())
+            ts = pd.Timestamp(r["Payment time"]).strftime("%Y-%m-%dT%H:%M:%S")
+            lat = r["lat"] if pd.notna(r["lat"]) else static["lat"]
+            lon = r["lon"] if pd.notna(r["lon"]) else static["long"]
+            x = [float(v) for v in prediction_mod.explain.client_features(
+                prediction_mod._history(card), static, ts, float(r["Amount"]), r["shop"], lat, lon)]
+        except Exception as exc:
+            st.caption(f"Prediction not available for this payment ({type(exc).__name__})")
+            return
+        key = f"ran_{r['Payment']}"
+        if st.button("Run prediction", icon=":material/play_arrow:", key=f"btn_{r['Payment']}",
+                     help="Scores this payment offline with XGBoost, Keras and the Spark MLlib Random Forest, "
+                          "from the card's payments before it. Nothing is saved"):
+            st.session_state[key] = True
+        if st.session_state.get(key):
+            thr = prediction_mod._load(prediction_mod.TABLE.stat().st_mtime)[1]
+            prediction_mod.model_cards(prediction_mod.score_all(x), thr, x, None)
+            st.caption("The live score above can differ: the live card state also holds earlier simulated payments")
 
 
 # ---------------------------------------------------------------- model check
@@ -189,18 +323,24 @@ def results_block() -> None:
 # ---------------------------------------------------------------- statistics (Hive)
 def stats_page() -> None:
     st.title("Payment statistics")
-    st.markdown("Totals over the whole history, computed by the data warehouse (Hive). Loading takes about 20 seconds.")
-    if st.button("Load statistics", icon=":material/bar_chart:"):
-        with st.spinner("Asking Hive..."):
-            try:
-                st.session_state["hive"] = data.hive_indicators()
-                st.session_state["hive_at"] = datetime.now().strftime("%H:%M:%S")
-            except Exception as exc:
-                st.warning(f"Hive is not answering ({type(exc).__name__}). It may be stopped to save memory.")
-    ind = st.session_state.get("hive")
-    if not ind:
+    st.caption("Totals over the whole history (1.85 million payments), computed by the data warehouse (Hive)")
+    with st.container(horizontal=True, vertical_alignment="center"):
+        if st.button("Load fresh from Hive", icon=":material/refresh:"):
+            with st.spinner("Asking Hive, about 20 seconds"):
+                try:
+                    data.hive_indicators()
+                except Exception as exc:
+                    st.warning(f"Hive is not answering ({type(exc).__name__}). It is stopped by default to save memory: "
+                               "start it on the Demo controls page, wait about a minute, then load again",
+                               icon=":material/power_off:")
+        saved = data.saved_hive_indicators()
+        if saved:
+            st.caption(f"Showing the results Hive returned on {datetime.fromtimestamp(saved[1]):%d %b %Y at %H:%M}")
+    if not saved:
+        st.info("No Hive results saved yet. Start Hive on the Demo controls page, then load them here. The batch "
+                "queries' saved results are on the Batch jobs page", icon=":material/table:")
         return
-    st.caption(f"Loaded at {st.session_state['hive_at']}.")
+    ind = saved[0]
     left, right = st.columns(2)
     with left:
         st.subheader("Payments per day")
@@ -212,7 +352,7 @@ def stats_page() -> None:
         night["canal"] = night["canal"].map(lambda c: CHANNELS.get(c, c))
         night = night.rename(columns={"canal": "Channel", "total_tx": "Payments", "night_pct": "Share at night (%)"})
         st.dataframe(night, hide_index=True, width="stretch")
-        st.caption("Share of each channel's payments made between midnight and 6 am; fraud is more common at night.")
+        st.caption("Share of each channel's payments made between 10 pm and 6 am; fraud is more common at night.")
     with right:
         st.subheader("Payments by shop type")
         cat = pd.DataFrame(ind["volume_per_category"]).rename(
@@ -227,10 +367,35 @@ def stats_page() -> None:
 
 
 if __name__ == "__main__":  # Streamlit runs the script as __main__; tests import the pages instead
-    page = st.navigation([
-        st.Page(overview_page, title="Overview", icon=":material/dashboard:", default=True),
-        st.Page(client_page, title="Look up a client", icon=":material/person_search:", url_path="client"),
-        st.Page(check_page, title="How well is it working?", icon=":material/fact_check:", url_path="check"),
-        st.Page(stats_page, title="Payment statistics", icon=":material/bar_chart:", url_path="stats"),
-    ], position="top")
+    page = st.navigation({
+        "Live monitoring": [
+            st.Page(overview_page, title="Overview", icon=":material/dashboard:", default=True),
+            st.Page(client_page, title="Look up a client", icon=":material/person_search:", url_path="client"),
+            st.Page(check_page, title="How well is it working?", icon=":material/fact_check:", url_path="check"),
+        ],
+        "Pipeline": [
+            st.Page(pipeline_page, title="Pipeline", icon=":material/account_tree:", url_path="pipeline"),
+            st.Page(batch_page, title="Batch jobs", icon=":material/schedule:", url_path="batch"),
+            st.Page(stats_page, title="Payment statistics", icon=":material/bar_chart:", url_path="stats"),
+        ],
+        "Models": [
+            st.Page(compare_page, title="Model comparison", icon=":material/compare_arrows:", url_path="models"),
+            st.Page(prediction_page, title="Prediction", icon=":material/target:", url_path="prediction"),
+        ],
+        "Simulation and import": [
+            st.Page(simulator_page, title="Simulate payments", icon=":material/science:", url_path="simulate"),
+            st.Page(import_page, title="Import a dataset", icon=":material/upload_file:", url_path="import"),
+        ],
+        "Demo": [
+            st.Page(controls_page, title="Demo controls", icon=":material/tune:", url_path="controls"),
+        ],
+    }, expanded=True)  # sidebar sections fold open and closed, as in the ReqMind app
+    with st.sidebar:
+        if st.button("Light / dark mode", icon=":material/contrast:", key="switch_theme", width="stretch"):
+            theme = "Light" if st.context.theme.type == "dark" else "Dark"
+            st.html(SWITCH_THEME.replace("THEME", theme), unsafe_allow_javascript=True)
+        with st.expander("About this demo", icon=":material/info:"):
+            st.markdown(f"**Live model**  \n{NAMES.get(data.active_model(), data.active_model())}\n\n"
+                        "**Data**  \nKaggle Sparkov: 999 cardholders, 1.85 million payments, 2024 to 2026\n\n"
+                        "**Test period**  \n4 Jun to 20 Sep 2026, never seen in training")
     page.run()

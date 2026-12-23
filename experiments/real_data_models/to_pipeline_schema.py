@@ -43,6 +43,15 @@ def split_shift(days: list) -> pd.Timedelta:
     return TEST_START - pd.Timestamp(days[round(n * 0.70) + round(n * 0.15)])
 
 
+def static_table(d: pd.DataFrame, shift: pd.Timedelta) -> pd.DataFrame:
+    """id_client -> gender_f, log_city_pop, lat, long, dob (shifted). d needs id_client and the Kaggle columns."""
+    first = d.groupby("id_client").first()
+    return pd.DataFrame({
+        "gender_f": (first["gender"] == "F").astype(int), "log_city_pop": np.log1p(first["city_pop"]).round(6),
+        "lat": first["lat"], "long": first["long"],
+        "dob": (pd.to_datetime(first["dob"]) + shift).dt.strftime("%Y-%m-%d")}, index=first.index.rename("id_client"))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--clients", type=int, default=150)
@@ -69,7 +78,9 @@ def main() -> None:
         "id_transaction": d["trans_num"], "ts": d["ts"].dt.strftime("%Y-%m-%dT%H:%M:%S"), "id_client": d["id_client"],
         "id_commercant": d["id_commercant"], "categorie": d["category"], "montant": d["amt"].round(2),
         "canal": np.where(d["category"].str.endswith("_net"), "en_ligne", "carte_presente"), "ville": d["pay_city"],
-        "pays": "US", "type_carte": "credit", "is_fraud": d["is_fraud"].astype(int)})
+        "pays": "US", "type_carte": "credit", "is_fraud": d["is_fraud"].astype(int),
+        # extra trailing columns for the XGBoost scorer: the shop's position travels with the payment
+        "merch_lat": d["merch_lat"].round(6), "merch_long": d["merch_long"].round(6)})
 
     first = d.groupby("id_client").agg(ville=("home_city", "first"), first_ts=("ts", "min"), dob=("dob", "first"))
     clients = pd.DataFrame({
@@ -80,7 +91,11 @@ def main() -> None:
     merchants = d.groupby("id_commercant").agg(
         categorie=("category", lambda s: s.mode().iat[0]), ville=("pay_city", lambda s: s.mode().iat[0])).reset_index()
 
+    # constants the XGBoost scorer needs per client (streaming/xgb_features.py); dob shifted like the payments
+    clients_xgb = static_table(d, shift).loc[clients["id_client"]].reset_index()
+
     args.out.mkdir(parents=True, exist_ok=True)
+    clients_xgb.to_csv(args.out / "clients_xgb.csv", index=False)
     clients.to_csv(args.out / "clients.csv", index=False)
     merchants.to_csv(args.out / "commercants.csv", index=False)
     tx.to_csv(args.out / "transactions_50000.csv", index=False)  # file name the pipeline expects; content is Sparkov

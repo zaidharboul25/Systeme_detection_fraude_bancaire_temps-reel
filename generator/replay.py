@@ -183,6 +183,9 @@ def row_to_clean_payload(row: dict[str, Any]) -> str:
         "pays": str(row["pays"]).strip(),
         "type_carte": str(row["type_carte"]).strip(),
     }
+    for k in ("merch_lat", "merch_long"):  # shop position for the XGBoost scorer (extra columns, Kaggle data)
+        if row.get(k) not in (None, ""):
+            payload[k] = float(row[k])
     assert "is_fraud" not in payload
     return json.dumps(payload, ensure_ascii=False)
 

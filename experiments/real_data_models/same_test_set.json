@@ -1,0 +1,61 @@
+{
+  "Random Forest": {
+    "auc_pr": 0.9071927014218232,
+    "recall": 0.8796791443850267,
+    "precision": 0.7382198952879581,
+    "alerts_per_1000": 4.16269700422808,
+    "tp": 987,
+    "fp": 350,
+    "rows": 321186,
+    "frauds": 1122,
+    "f1": 0.8027653517690118,
+    "threshold": 0.15358805094769637,
+    "train_seconds": 557
+  },
+  "XGBoost": {
+    "auc_pr": 0.9726969981228887,
+    "recall": 0.8992869875222816,
+    "precision": 0.971126082771896,
+    "alerts_per_1000": 3.234885704856376,
+    "tp": 1009,
+    "fp": 30,
+    "rows": 321186,
+    "frauds": 1122,
+    "f1": 0.9338269319759371,
+    "threshold": 0.3304697275161743
+  },
+  "_setup": {
+    "features": [
+      "amt",
+      "log_amt",
+      "hour",
+      "dow",
+      "is_night",
+      "category",
+      "is_online",
+      "gender_f",
+      "age",
+      "log_city_pop",
+      "dist_home_km",
+      "n_prev",
+      "mean_amt_prev",
+      "std_amt_prev",
+      "amt_ratio_mean",
+      "amt_z",
+      "log_secs_since_prev",
+      "dist_vs_usual",
+      "same_cat_prev_share",
+      "n_1h",
+      "amt_1h",
+      "n_24h",
+      "amt_24h",
+      "amt_vs_24h"
+    ],
+    "train_rows": 1226927,
+    "validation_rows": 304281,
+    "test_rows": 321186,
+    "test_from": "2026-06-04",
+    "random_forest": "Spark MLlib RandomForestClassifier (Spark 3.5.3), numTrees 100, maxDepth 12, featureSubsetStrategy sqrt, minInstancesPerNode 5",
+    "xgboost": "models/xgb/model.json, the model the live scorer runs"
+  }
+}

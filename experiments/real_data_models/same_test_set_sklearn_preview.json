@@ -1,0 +1,61 @@
+{
+  "Random Forest": {
+    "auc_pr": 0.9205871466134341,
+    "recall": 0.8859180035650623,
+    "precision": 0.7428998505231689,
+    "alerts_per_1000": 4.165810464964227,
+    "tp": 994,
+    "fp": 344,
+    "rows": 321186,
+    "frauds": 1122,
+    "f1": 0.8081300813008129,
+    "threshold": 0.17142369114720812,
+    "train_seconds": 546
+  },
+  "XGBoost": {
+    "auc_pr": 0.974493387642597,
+    "recall": 0.8948306595365418,
+    "precision": 0.9757045675413022,
+    "alerts_per_1000": 3.2037510974949095,
+    "tp": 1004,
+    "fp": 25,
+    "rows": 321186,
+    "frauds": 1122,
+    "f1": 0.9335192933519294,
+    "threshold": 0.2891468405723572
+  },
+  "_setup": {
+    "features": [
+      "amt",
+      "log_amt",
+      "hour",
+      "dow",
+      "is_night",
+      "category",
+      "is_online",
+      "gender_f",
+      "age",
+      "log_city_pop",
+      "dist_home_km",
+      "n_prev",
+      "mean_amt_prev",
+      "std_amt_prev",
+      "amt_ratio_mean",
+      "amt_z",
+      "log_secs_since_prev",
+      "dist_vs_usual",
+      "same_cat_prev_share",
+      "n_1h",
+      "amt_1h",
+      "n_24h",
+      "amt_24h",
+      "amt_vs_24h"
+    ],
+    "train_rows": 1226927,
+    "validation_rows": 304281,
+    "test_rows": 321186,
+    "test_from": "2026-06-04",
+    "random_forest": "scikit-learn RandomForestClassifier, 200 trees, max_depth 16, min_samples_leaf 5",
+    "xgboost": "models/xgb/model.json, the model the live scorer runs"
+  }
+}

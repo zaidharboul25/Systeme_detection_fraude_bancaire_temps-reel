@@ -1,0 +1,62 @@
+{
+  "model": "XGBoost (models/xgb/model.json)",
+  "xgboost_version": "2.1.4",
+  "features": [
+    "amt",
+    "log_amt",
+    "hour",
+    "dow",
+    "is_night",
+    "category",
+    "is_online",
+    "gender_f",
+    "age",
+    "log_city_pop",
+    "dist_home_km",
+    "n_prev",
+    "mean_amt_prev",
+    "std_amt_prev",
+    "amt_ratio_mean",
+    "amt_z",
+    "log_secs_since_prev",
+    "dist_vs_usual",
+    "same_cat_prev_share",
+    "n_1h",
+    "amt_1h",
+    "n_24h",
+    "amt_24h",
+    "amt_vs_24h"
+  ],
+  "threshold": 0.3304697275161743,
+  "high_severity_threshold": 0.8175755739212036,
+  "train_days": [
+    "2024-09-20",
+    "2026-02-13"
+  ],
+  "validation_days": [
+    "2026-02-14",
+    "2026-06-03"
+  ],
+  "train_rows": 1226927,
+  "validation": {
+    "auc_pr": 0.9747731930288578,
+    "recall": 0.9003508771929825,
+    "precision": 0.9741837509491268,
+    "alerts_per_1000": 4.328236071263076,
+    "tp": 1283,
+    "fp": 34,
+    "rows": 304281,
+    "frauds": 1425
+  },
+  "test_all_999_clients": {
+    "auc_pr": 0.9726969981228887,
+    "recall": 0.8992869875222816,
+    "precision": 0.971126082771896,
+    "alerts_per_1000": 3.234885704856376,
+    "tp": 1009,
+    "fp": 30,
+    "rows": 321186,
+    "frauds": 1122
+  },
+  "threshold_rule": "validation recall 0.90 / 0.80"
+}

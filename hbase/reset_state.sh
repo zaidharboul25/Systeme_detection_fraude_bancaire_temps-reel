@@ -54,3 +54,6 @@ PY
 
 echo "[reset] bootstrap profils (cutoff $CUTOFF)"
 docker exec fraud-spark spark-submit --master 'local[2]' /workspace/hbase/bootstrap_profiles.py --cutoff "$CUTOFF" 2>&1 | grep -E "^(cutoff|HBase)"
+
+echo "[reset] bootstrap XGBoost client state (cutoff $CUTOFF)"
+docker exec fraud-spark python3 /workspace/hbase/bootstrap_xgb_state.py --cutoff "$CUTOFF"

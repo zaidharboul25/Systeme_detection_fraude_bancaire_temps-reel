@@ -1,0 +1,53 @@
+{
+  "source": "fraud rate per score band on the validation days, all 999 clients",
+  "bands": [
+    {
+      "from": 0.0,
+      "payments": 302759,
+      "frauds": 65,
+      "fraud_rate": 0.0
+    },
+    {
+      "from": 0.05,
+      "payments": 80,
+      "frauds": 24,
+      "fraud_rate": 0.3
+    },
+    {
+      "from": 0.1,
+      "payments": 79,
+      "frauds": 27,
+      "fraud_rate": 0.342
+    },
+    {
+      "from": 0.2,
+      "payments": 35,
+      "frauds": 17,
+      "fraud_rate": 0.486
+    },
+    {
+      "from": 0.3,
+      "payments": 73,
+      "frauds": 56,
+      "fraud_rate": 0.767
+    },
+    {
+      "from": 0.5,
+      "payments": 53,
+      "frauds": 45,
+      "fraud_rate": 0.849
+    },
+    {
+      "from": 0.7,
+      "payments": 127,
+      "frauds": 121,
+      "fraud_rate": 0.953
+    },
+    {
+      "from": 0.9,
+      "payments": 1075,
+      "frauds": 1070,
+      "fraud_rate": 0.995
+    }
+  ]
+}

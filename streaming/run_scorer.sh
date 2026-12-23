@@ -7,7 +7,10 @@ case "${1:-}" in
   start)
     shift
     mkdir -p "$ROOT/data/eval/logs"
-    docker exec -d fraud-spark bash -c "spark-submit --master 'local[2]' /workspace/streaming/fraud_scorer.py --starting-offsets @/workspace/data/eval/scorer_start_offsets.json $* >> $LOG 2>&1"
+    # model from infra/.env (FRAUD_MODEL=rf|xgb), unless already set in the environment
+    MODEL="${FRAUD_MODEL:-$(grep -s '^FRAUD_MODEL=' "$ROOT/infra/.env" | cut -d= -f2)}"
+    echo "${MODEL:-rf}" > "$ROOT/data/eval/active_model.txt"  # read by the dashboard and the Demo controls
+    docker exec -d -e FRAUD_MODEL="${MODEL:-rf}" fraud-spark bash -c "spark-submit --master 'local[2]' /workspace/streaming/fraud_scorer.py --starting-offsets @/workspace/data/eval/scorer_start_offsets.json $* >> $LOG 2>&1"
     ;;
   stop) docker exec fraud-spark pkill -f fraud_scorer.py || true ;;
   kill9) docker exec fraud-spark pkill -9 -f fraud_scorer.py || true ;;

@@ -1,0 +1,34 @@
+# Dashboard theme (streamlit runs from the repo root, also in the fraud-ui container: WORKDIR /workspace).
+# Graphite neutrals, one teal accent; red/orange/green only carry meaning (fraud, warning, healthy).
+[theme]
+font = "sans-serif"
+codeFont = "monospace"
+baseRadius = "0.5rem"
+showWidgetBorder = true
+
+[theme.light]
+primaryColor = "#0f766e"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f4f5f6"
+textColor = "#1c1f23"
+borderColor = "#e3e5e8"
+linkColor = "#0f766e"
+redColor = "#c2410c"
+greenColor = "#15803d"
+orangeColor = "#b45309"
+chartCategoricalColors = ["#0f766e", "#64748b", "#c2410c", "#b45309", "#15803d"]
+
+[theme.dark]
+primaryColor = "#2dd4bf"
+backgroundColor = "#141517"
+secondaryBackgroundColor = "#1d1f22"
+textColor = "#e6e7e9"
+borderColor = "#2b2e33"
+linkColor = "#5eead4"
+redColor = "#fb923c"
+greenColor = "#4ade80"
+orangeColor = "#fbbf24"
+chartCategoricalColors = ["#2dd4bf", "#94a3b8", "#fb923c", "#fbbf24", "#4ade80"]
+
+[client]
+toolbarMode = "viewer"  # hides developer items (Deploy); keeps Settings for the light/dark switch

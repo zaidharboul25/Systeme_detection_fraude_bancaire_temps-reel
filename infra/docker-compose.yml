@@ -214,6 +214,7 @@ services:
       - ../hbase:/workspace/hbase
       - ../data:/workspace/data
       - ../docs:/workspace/docs
+      - ../models:/workspace/models
     mem_limit: 2g
     healthcheck:
       test: ["CMD-SHELL", "test -f /opt/spark/jars/spark-sql-kafka-0-10_2.12-3.5.3.jar && python3 -c 'import pyspark, happybase'"]
@@ -289,11 +290,15 @@ services:
       - HIVE_HOST=hive-server
       - FRAUD_CURRENCY=${FRAUD_CURRENCY:-MAD}
       - FRAUD_HOME_COUNTRY=${FRAUD_HOME_COUNTRY:-MA}
+      - KAFKA_BOOTSTRAP=kafka:29092
+      - API_URL=http://api:8000
+      - FRAUD_MODEL=${FRAUD_MODEL:-rf}
     volumes:
       - ..:/workspace:ro
+      - ../data/eval:/workspace/data/eval  # writable: last Hive results (Payment statistics)
     ports:
       - "8502:8502"
-    mem_limit: 512m
+    mem_limit: 1g  # Prediction page: test-set table, client history and three models
     restart: unless-stopped
     networks:
       - fraud-net
@@ -313,8 +318,13 @@ services:
       - HIVE_HOST=hive-server
       - KAFKA_BOOTSTRAP=kafka:29092
       - NAMENODE_HTTP=http://namenode:9870
+      - FRAUD_MODEL=${FRAUD_MODEL:-rf}
+      - CONTROL_AUTOSTART=1  # start the live scorer when HBase and Spark are healthy (api/control.py)
     volumes:
       - ..:/workspace:ro
+      - ../data/eval:/workspace/data/eval  # writable: scorer offsets, logs, active model
+      - ../docs:/workspace/docs  # writable: the Batch jobs page reruns Hive, which rewrites docs/hive_results.md
+      - /var/run/docker.sock:/var/run/docker.sock  # Demo controls run fixed commands in fraud-spark
     ports:
       - "8000:8000"
     mem_limit: 384m

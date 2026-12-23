@@ -44,13 +44,10 @@ class DashboardTest(unittest.TestCase):
             dashboard_app.client_page()
 
         app = AppTest.from_function(client_page_only, default_timeout=30).run()
-        for typed, found in (("c000988", True), ("C999999", False)):
-            app.text_input[0].set_value(typed).run()
-            self.assertEqual([e.value for e in app.exception], [])
-            infos = [i.value for i in app.info]
-            self.assertEqual(any("No client" in i for i in infos), not found)
-            if found:
-                self.assertIn("Rabat", [m.value for m in app.metric])
+        self.assertTrue(any(o.endswith(" · C000988") for o in app.selectbox(key="lookup_client").options))  # name · last 4 · id
+        app.selectbox(key="lookup_client").set_value("C000988").run()
+        self.assertEqual([e.value for e in app.exception], [])
+        self.assertIn("Rabat", [m.value for m in app.metric])
 
 
 if __name__ == "__main__":
