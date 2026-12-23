@@ -156,51 +156,56 @@
  ],
  [
   32,
+  "Une limite des données, testée avec notre générateur",
+  "Une limite vient des données elles-mêmes. Dans les données Kaggle, aucune fraude ne dépasse mille trois cent soixante-douze dollars, et aucun paiement n'a lieu à plus de cent cinquante-deux kilomètres du domicile. Sans bornage, le réseau apprend donc que les très grands montants sont normaux. Nous avons construit notre propre générateur, au format Kaggle, avec des scénarios réglables : grandes fraudes, fraudes lointaines, tests de carte, mais aussi grands achats normaux et voyages. Réentraîné avec ces données, le réseau détecte mille quatre-vingt-dix fraudes sur mille trois cents dans le test généré, contre six cent soixante-douze pour XGBoost, et il alerte sur les trente-deux grands paiements de nuit. Mais sur les vrais paiements Kaggle, il monte à quatre-vingt-dix-sept fausses alertes. Nous gardons donc le réseau actuel, qui en produit le moins, et nous retenons des données réalistes comme suite."
+ ],
+ [
+  33,
   "Clôture",
   "Merci pour votre attention. Nous sommes prêts à répondre à vos questions."
  ],
  [
-  33,
+  34,
   "Questions",
   ""
  ],
  [
-  34,
+  35,
   "Étude préliminaire : cinq modèles comparés",
   "Diapositive de réserve. Avant le système final, une étude préliminaire a comparé cinq modèles avec un découpage soixante, vingt, vingt et un seuil au meilleur F1. XGBoost, HGB et LightGBM sont très proches ; XGBoost a été retenu parce qu'il est disponible à la fois hors ligne et dans Spark."
  ],
  [
-  35,
+  36,
   "L'historique du porteur fait la différence",
   "Diapositive de réserve. Sans les variables d'historique, avec seulement les onze variables du paiement et du porteur, l'AUC-PR tombe de zéro virgule neuf six huit à zéro virgule huit sept sept. La distance au domicile ne sépare pas les classes : sa médiane est de soixante-dix-huit kilomètres dans les deux cas."
  ],
  [
-  36,
+  37,
   "Keras apprend sans sur-apprendre",
   "Diapositive de réserve. La perte de validation du réseau retenu descend régulièrement jusqu'à zéro virgule zéro zéro trente, et les deux courbes décroissent ensemble : pas de sur-apprentissage. La perte d'apprentissage est plus haute car les fraudes y pèsent dix fois plus. En validation, Keras atteint une AUC-PR de zéro virgule neuf six quatre deux, contre zéro virgule neuf sept quatre huit pour XGBoost."
  ],
  [
-  37,
+  38,
   "50 tests automatisés, 49 réussis",
   "Diapositive de réserve. Cinquante tests automatisés couvrent le calcul des variables, le scoring, l'API et le tableau de bord. Quarante-neuf réussissent ; le dernier interroge HDFS depuis la machine hôte et échoue quand cette adresse n'est pas configurée hors des conteneurs."
  ],
  [
-  38,
+  39,
   "Secours démo (1/4) : vue d'ensemble",
   "Secours de démonstration. La vue d'ensemble affiche les indicateurs et les alertes les plus récentes pendant le rejeu, avec leur gravité."
  ],
  [
-  39,
+  40,
   "Secours démo (2/4) : simuler un paiement",
   "Secours de démonstration. Le formulaire de simulation permet de choisir un porteur et de saisir le montant, l'heure et la catégorie d'un paiement ; les habitudes du porteur sont affichées à côté. Le paiement est envoyé dans Kafka comme un vrai paiement."
  ],
  [
-  40,
+  41,
   "Secours démo (3/4) : retrouver un client",
   "Secours de démonstration. La recherche retrouve le porteur par son nom ; ses paiements sont listés avec les numéros de carte masqués, et un clic ouvre le détail."
  ],
  [
-  41,
+  42,
   "Secours démo (4/4) : comparer les modèles",
   "Secours de démonstration. La page de comparaison montre, sur les mêmes paiements, les fausses alertes de chaque modèle à son seuil fixé sur la validation."
  ]

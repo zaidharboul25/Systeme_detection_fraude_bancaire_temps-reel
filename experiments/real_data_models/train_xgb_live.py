@@ -34,11 +34,11 @@ OUT = ROOT / "models" / KIND
 BANDS = [0.0, 0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 0.9]  # calibration band lower bounds (model score)
 
 
-def build() -> pd.DataFrame:
-    d = pd.concat([pd.read_csv(p, index_col=0) for p in KAGGLE], ignore_index=True)
+def build(paths=KAGGLE) -> pd.DataFrame:
+    d = pd.concat([pd.read_csv(p, index_col=0) for p in paths], ignore_index=True)
     d["ts"] = pd.to_datetime(d["trans_date_trans_time"])
     d = d.sort_values(["ts", "trans_num"], kind="stable").reset_index(drop=True)
-    shift = split_shift(sorted(d["ts"].dt.normalize().unique()))
+    shift = split_shift(sorted(d["ts"].dt.normalize().unique())) if paths is KAGGLE else pd.Timedelta(days=2089)
     assert shift.days == 2089, shift  # the pipeline sample's shift: same calendar for training and live
     d["ts"] = d["ts"] + shift
     d["id_client"] = d["cc_num"]  # the pipeline keys clients on cc_num too

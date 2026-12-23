@@ -37,12 +37,13 @@ Couleurs des trois sous-questions, gardées de la diapo 7 à la diapo 30 : indig
 | 29 | 06 | Conclusion et perspectives | — | Intercalaire | — |
 | 30 | 06 | Une chaîne complète, mesurée de bout en bout | Une réponse par sous-question | 3 piliers colorés | p. 34 |
 | 31 | 06 | Des limites identifiées, des suites concrètes | Priorité : la latence | Tableau limites / perspectives | p. 25, 34–35 |
-| 32 | — | Merci de votre attention | — | Clôture, logo EMSI | — |
-| 33 | — | Questions | — | Intercalaire | — |
-| 34 | Annexe | Étude préliminaire : cinq modèles comparés | XGBoost au niveau des meilleurs | Tableau | p. 15–16 |
-| 35 | Annexe | L'historique du porteur fait la différence | 0,877 contre 0,968 | 3 chiffres + carte | p. 16 |
-| 36 | Annexe | Keras apprend sans sur-apprendre | Courbes proches | Courbe de perte | p. 18–19 |
-| 37 | Annexe | 50 tests automatisés, 49 réussis | Variables testées en priorité | Tableau | p. 32 |
-| 38–41 | Annexe | Secours démo (1/4 à 4/4) | Plan B de la démonstration | Captures du tableau de bord | p. 27–31, 38–40 |
+| 32 | 06 | Une limite des données, testée avec notre générateur | Gardé : le moins de fausses alertes sur les paiements réels | Tableau VP/FP/FN, Kaggle et données générées | p. 43–44 |
+| 33 | — | Merci de votre attention | — | Clôture, logo EMSI | — |
+| 34 | — | Questions | — | Intercalaire | — |
+| 35 | Annexe | Étude préliminaire : cinq modèles comparés | XGBoost au niveau des meilleurs | Tableau | p. 15–16 |
+| 36 | Annexe | L'historique du porteur fait la différence | 0,877 contre 0,968 | 3 chiffres + carte | p. 16 |
+| 37 | Annexe | Keras apprend sans sur-apprendre | Courbes proches | Courbe de perte | p. 18–19 |
+| 38 | Annexe | 50 tests automatisés, 49 réussis | Variables testées en priorité | Tableau | p. 32 |
+| 39–42 | Annexe | Secours démo (1/4 à 4/4) | Plan B de la démonstration | Captures du tableau de bord | p. 27–31, 38–40 |
 
-Budget : 32 diapositives principales, dont 8 intercalaires et la clôture ; environ 15 minutes de parole plus 4 à 5 minutes de démonstration, soit 19 à 20 minutes. Les 9 diapositives après « Questions » ne sont montrées qu'en réponse à une question.
+Budget : 33 diapositives principales, dont 8 intercalaires et la clôture ; environ 15 minutes de parole plus 4 à 5 minutes de démonstration, soit 19 à 20 minutes. Les 9 diapositives après « Questions » ne sont montrées qu'en réponse à une question.

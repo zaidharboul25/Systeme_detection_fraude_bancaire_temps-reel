@@ -14,10 +14,37 @@ Sur 1~852~394 paiements de 999 porteurs, découpés par date, trois modèles ont
   \item \textbf{Un seul nœud.} Tous les services tournent sur une machine~; la montée en charge sur une grappe n'a pas été mesurée.
 \end{itemize}
 
+\section*{Limite des données et générateur de fraudes}
+Les essais sur le réseau Keras ont mis en évidence une limite des données d'apprentissage elles-mêmes~: aucune fraude n'y dépasse 1~372~USD et aucun paiement n'a lieu à plus de 152~km du domicile. Sans bornage des entrées, le réseau apprend que les très grands montants et les paiements lointains sont normaux, car seuls des paiements normaux en contiennent~; plusieurs variantes non bornées, avec transformation logarithmique et normalisation, en font l'expérience, leur score s'effondrant au-delà de 5~000~USD. Avec le bornage, le réseau retenu ne distingue plus les montants au-delà de la borne.
+
+Deux pistes ont été explorées pour combler ce manque. La première ajoute des données Sparkov complémentaires contenant de grandes fraudes lointaines~; le réseau apprend alors l'inverse, «~grand montant = fraude~», et lève des alertes sur de grands achats normaux en journée. La seconde repose sur un générateur développé par l'équipe, au même format que les données Kaggle, dont chaque scénario se règle par quelques paramètres~: fraude classique, grand montant, paiement lointain, grand et lointain, grand montant de jour, petits paiements de test de carte, ainsi que de grands achats normaux et des voyages, pour que «~grand~» ou «~lointain~» ne signifie plus «~fraude~». Le réseau a été réentraîné sur les données Kaggle et ces données générées, ces dernières recevant un poids réduit dans la fonction de perte.
+
+Le tableau~\ref{tab:generateur} compare les modèles, chacun à son propre seuil, sur le jeu de test Kaggle (321~186 paiements, 1~122 fraudes) et sur les jours de test des données générées (248~937 paiements, 1~300 fraudes).
+
+\begin{table}[ht]
+\centering
+\caption{Modèles sur le test Kaggle et sur le test des données générées (VP~: fraudes détectées, FP~: fausses alertes, FN~: fraudes manquées).}
+\label{tab:generateur}
+\small
+\begin{tabular}{lcccc|cccc}
+\hline
+ & \multicolumn{4}{c|}{Test Kaggle} & \multicolumn{4}{c}{Test données générées} \\
+Modèle & AUC-PR & VP & FP & FN & AUC-PR & VP & FP & FN \\
+\hline
+XGBoost (retenu) & 0,973 & 1~009 & 30 & 113 & 0,493 & 672 & 868 & 628 \\
+Keras retenu & 0,954 & 990 & 71 & 132 & 0,508 & 632 & 426 & 668 \\
+Keras + générateur, poids 0,5 & 0,947 & 1~002 & 97 & 120 & 0,928 & 1~090 & 127 & 210 \\
+Keras + générateur, poids 0,3 & 0,951 & 1~000 & 75 & 122 & 0,927 & 1~100 & 141 & 200 \\
+\hline
+\end{tabular}
+\end{table}
+
+Sur les données générées, les réseaux entraînés avec le générateur détectent environ 420 à 470 fraudes de plus que XGBoost ou que le réseau retenu, avec bien moins de fausses alertes~: les modèles appris sur Kaggle seul sont trompés par les grands achats normaux et les voyages. Sur un client témoin, la version de poids 0,5 lève une alerte sur les 32 paiements nocturnes de 2~000 à 28~000~USD et rejoint la décision de XGBoost sur 47 des 48 paiements nocturnes testés, contre 24 sur 32 et 40 sur 48 pour le réseau retenu. Sur les paiements Kaggle réels, en revanche, elle produit 97 fausses alertes, et celle de poids 0,3 manque 4 des 32 grands paiements nocturnes. Le réseau retenu a donc été conservé, car il produit le moins de fausses alertes sur les données réelles parmi les réseaux évalués.
+
 \section*{Perspectives}
 \begin{itemize}
   \item réduire la latence en passant au mode de traitement continu ou en gardant l'état des porteurs en mémoire dans Spark~;
-  \item apprendre au réseau Keras le lien entre très grands montants et fraude, au-delà des montants présents dans les données, par exemple par des contraintes de monotonie~;
+  \item apprendre au réseau Keras le lien entre très grands montants et fraude, soit avec des données réalistes contenant de grandes fraudes lointaines, soit par une contrainte de monotonie sur le montant~;
   \item entraîner et évaluer les modèles sur des données réelles anonymisées, et réentraîner régulièrement pour suivre l'évolution des fraudes~;
   \item déployer la plateforme sur une grappe de plusieurs nœuds et mesurer le débit maximal~;
   \item ajouter le retour des analystes (alerte confirmée ou rejetée) pour enrichir les étiquettes.

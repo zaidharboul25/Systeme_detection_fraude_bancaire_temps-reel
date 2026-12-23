@@ -100,6 +100,10 @@ Pour conclure, reprenons les trois sous-questions. Traiter en flux : deux virgul
 
 Ce travail a des limites, et chacune ouvre une suite. Le quatre-vingt-quinzième centile de latence dépasse cinq secondes : un traitement continu et un état des porteurs en mémoire y répondraient. Les données sont synthétiques : il faudrait des données réelles anonymisées. Le réseau Keras corrigé ne s'effondre plus, mais au-delà de cinq mille dollars son score reste sous son seuil : des contraintes de monotonie sur le montant y répondraient. Tout tourne sur un seul nœud : une grappe permettrait de mesurer le débit maximal. Enfin, le retour des analystes pourrait enrichir les étiquettes. Notre priorité serait la latence, puis la validation sur des données réelles.
 
+## limite_donnees
+
+Une limite vient des données elles-mêmes. Dans les données Kaggle, aucune fraude ne dépasse mille trois cent soixante-douze dollars, et aucun paiement n'a lieu à plus de cent cinquante-deux kilomètres du domicile. Sans bornage, le réseau apprend donc que les très grands montants sont normaux. Nous avons construit notre propre générateur, au format Kaggle, avec des scénarios réglables : grandes fraudes, fraudes lointaines, tests de carte, mais aussi grands achats normaux et voyages. Réentraîné avec ces données, le réseau détecte mille quatre-vingt-dix fraudes sur mille trois cents dans le test généré, contre six cent soixante-douze pour XGBoost, et il alerte sur les trente-deux grands paiements de nuit. Mais sur les vrais paiements Kaggle, il monte à quatre-vingt-dix-sept fausses alertes. Nous gardons donc le réseau actuel, qui en produit le moins, et nous retenons des données réalistes comme suite.
+
 ## merci
 
 Merci pour votre attention. Nous sommes prêts à répondre à vos questions.

@@ -36,7 +36,7 @@ Il met à jour moyenne et écart-type en ligne avec trois nombres par porteur, s
 D'un jeu public de paiements simulés (Kaggle, simulateur Sparkov). Il a été choisi parce qu'il garde l'identité et l'historique complet de chaque porteur : 1 852 394 paiements, 9 651 fraudes, 999 porteurs, sur 730 jours. (p. 16 ; diapo 12)
 
 **8. Qu'apporte vraiment l'historique du porteur ?**
-Sans les variables d'historique, avec seulement les 11 variables du paiement et du porteur, l'AUC-PR tombe de 0,968 à 0,877 dans l'étude préliminaire. La distance au domicile, elle, ne sépare pas les classes (médiane 78 km dans les deux cas). (p. 16 ; diapo 35)
+Sans les variables d'historique, avec seulement les 11 variables du paiement et du porteur, l'AUC-PR tombe de 0,968 à 0,877 dans l'étude préliminaire. La distance au domicile, elle, ne sépare pas les classes (médiane 78 km dans les deux cas). (p. 16 ; diapo 36)
 
 ## Temps réel et fiabilité
 
@@ -70,3 +70,9 @@ Pas un algorithme nouveau, mais une chaîne complète et vérifiée : un seul co
 
 **17. Qu'est-ce qui casserait en production réelle ?**
 Le volume (un seul nœud), la latence au 95e centile, la dérive des comportements (pas de réentraînement automatique) et l'absence de retour des analystes sur les étiquettes. (p. 25, 34–35 ; diapo 31)
+
+**18. Pourquoi le réseau Keras ne réagit-il pas aux très grands montants ?**
+Parce que les données d'apprentissage n'en contiennent pas : aucune fraude au-delà de 1 372 USD, aucun paiement à plus de 152 km du domicile. Sans bornage, le réseau apprend que les grands montants sont normaux (seuls des paiements normaux en ont) ; avec le bornage, il ne distingue plus les montants au-delà de la borne. C'est une limite des données, pas du code. (p. 43 ; diapo 32)
+
+**19. Pourquoi ne pas garder le réseau entraîné avec votre générateur ?**
+Sur les données générées, il est nettement meilleur (1 090 fraudes détectées sur 1 300, contre 672 pour XGBoost) et il alerte sur les 32 grands paiements de nuit. Mais sur les vrais paiements Kaggle, il produit 97 fausses alertes contre 71 ; la version moins pondérée (75) manque 4 grands paiements de nuit. Nous gardons le réseau qui produit le moins de fausses alertes sur des données réelles ; la suite est d'obtenir des données réalistes avec de grandes fraudes lointaines. (p. 43–44 ; diapo 32)

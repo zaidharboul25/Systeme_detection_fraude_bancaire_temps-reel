@@ -20,3 +20,4 @@ metastore_db/
 derby.log
 spark-warehouse/
 data/hive_metastore_db/
+infra/.env
